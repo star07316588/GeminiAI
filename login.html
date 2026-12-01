@@ -18,6 +18,22 @@
         <div class="glow-tl"></div>
         <div class="glow-br"></div>
 
+        <!-- 密碼即將到期提醒視窗 -->
+        <v-dialog v-model="warningDialog" persistent max-width="500">
+            <v-card>
+                <v-card-title class="text-h6 warning--text">
+                    <v-icon color="warning" left>mdi-alert-circle-outline</v-icon>
+                    密碼到期提醒 / Password Expiration Notice
+                </v-card-title>
+                <v-card-text style="white-space: pre-line; padding-top: 12px; line-height: 1.6;">
+                    {{ warningMsg }}
+                </v-card-text>
+                <v-card-actions>
+                    <v-spacer></v-spacer>
+                    <v-btn color="primary" text @click="redirectAfterLogin">確定 / OK</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
         <v-app style="background:transparent;">
             <div class="login-page">
                 <div class="login-card">
@@ -147,6 +163,8 @@
                 showPwd: false,
                 errorMsg: '',
                 hostName: '',
+                warningDialog: false, // ★ 新增
+                warningMsg: '',       // ★ 新增
                 form: { userName: '', password: '' },
                 errors: { userName: '', password: '' }
             }),
@@ -196,6 +214,17 @@
                     this.validateField('password')
                     return !this.errors.userName && !this.errors.password
                 },
+                redirectAfterLogin() {
+                    this.warningDialog = false;
+                    const lasturl = sessionStorage.getItem('mes_lasturl');
+                    if (lasturl) {
+                        console.log(lasturl);
+                        sessionStorage.removeItem('mes_lasturl');
+                        window.location.href = lasturl;
+                    } else {
+                        window.location.href = '/Content/main.html';
+                    }
+                },
                 async doLogin() {
                     if (!this.validateAll()) return
                     this.loading = true
@@ -207,23 +236,19 @@
                         }, { timeout: 15000 })
 
                         const data = res.data
-                        if (data && data.success) {
-                            sessionStorage.setItem('mes_token', data.token)
-                            sessionStorage.setItem('mes_user', JSON.stringify(data.user || {}))
-                            sessionStorage.setItem('mes_loginId', data.user?.loginId || this.form.userName)
-                            sessionStorage.setItem('loginTime', Date.now().toString());
-                            //console.log(JSON.stringify(data.user || {}));
-                            //console.log(data.user?.loginId || this.form.userName);
-                            const lasturl = sessionStorage.getItem('mes_lasturl');
-                            if (lasturl){
-                                console.log(lasturl);
-                                sessionStorage.removeItem('mes_lasturl');
-                                window.location.href = lasturl;
-                            }
-                            else {
-                                window.location.href = '/Content/main.html';
-                            }
-                        } else {
+                            if (data && data.success) {
+                                sessionStorage.setItem('mes_token', data.token)
+                                sessionStorage.setItem('mes_user', JSON.stringify(data.user || {}))
+                                sessionStorage.setItem('mes_loginId', data.user?.loginId || this.form.userName)
+                                sessionStorage.setItem('loginTime', Date.now().toString());
+                        
+                                if (data.warningMessage) {
+                                    this.warningMsg = data.warningMessage;
+                                    this.warningDialog = true;
+                                } else {
+                                    this.redirectAfterLogin();
+                                }
+                            } else {
                             if (data?.message == 'PASSWORD_EXPIRED')
                                 this.errorMsg = 'Password expired 密碼已過期';
                             else if (data?.message == 'LOGIN_FAILED')
