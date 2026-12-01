@@ -109,5 +109,20 @@ namespace MES.Net.Application.Services
         {
             return await OprServiceWrapper.Instance.GetUserAsync(userNames);
         }
+        /// <summary>
+        /// 檢查密碼是否即將到期 (小於 30 天)，若即將到期則回傳提醒訊息
+        /// </summary>
+        public async Task<string> GetPasswordExpiryWarningAsync(string userName)
+        {
+            int? remainingDays = await SysPlatformRepository.Instance.GetPasswordRemainingDaysAsync(userName);
+        
+            if (remainingDays.HasValue && remainingDays.Value < 30)
+            {
+                return $"您的密碼有效期限將於 {remainingDays.Value} 天後到期, 請變更您的密碼, 否則將無法使用本系統(請至MES File/Change Password執行)\n" +
+                       $"Your password will be expired after {remainingDays.Value} days, Pls change your password in (MES File/Change Password function), or You can't use this system.";
+            }
+        
+            return null;
+        }
     }
 }
