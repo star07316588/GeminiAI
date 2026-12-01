@@ -1,1 +1,17 @@
-主要排查盲點DB 輪詢逾時未記錄：CwMailbox1_MessageReceived 查 tbl_ws_eqform_actions 最多重試 30 秒，若查無資料直接跳出迴圈，程式仍會帶著空參數去呼叫 device_filter.exe，但 Log 完全看不出是查無資料。刪除舊檔失敗未記錄：DeleteFile 回傳 True 代表刪除失敗，但呼叫端完全沒檢查也沒寫 Log；若舊檔被鎖住刪不掉，後續就會直接讀到上一次的殘留結果。外部程式執行與等待結果無狀態：呼叫 device_filter.exe 後，等待結果檔（最多 120 秒）是否逾時、實際讀到的 sResult 內容為何、是否為空檔，以及最後 UPDATE SQL 是否執行，全都沒有 Log。連線檢查異常重啟無原因：CheckConnection_Timer 發生錯誤時直接呼叫 Restart，完全沒記錄 Err.Number 與 Err.Description（且 sProcID 未賦值），日後只會看到一直 AutoReconnection Start 卻不知道為何斷線。空訊息與連線參數缺漏：收到空訊息時 LogError 被註解掉；cmdConnect_Click 也沒記錄連線的 Host、MBX 與環境（PROD/ENG）。   
+            Dim sSQL As String, colRS As Collection
+            sSQL = "select agingperiod-(to_date(to_char(sysdate,'yyyymmdd'),'yyyymmdd')-to_date(lastpasswordchange,'yyyymmdd')) " & vbNewLine & _
+                    "from fwuserprofile" & vbNewLine & _
+                    "where username ='" & moFwOPR.ActiveUser.UserName & "'"
+                Set colRS = moProRawSql.QueryDatabase(sSQL)
+            If Not colRS Is Nothing Then
+                If colRS.Count > 0 Then
+                    If Val(colRS.Item(1).Item(1)) < 30 Then
+                        UtShowMsgBox "您的密碼有效期限將於 " & _
+                            colRS.Item(1).Item(1) & " 天後到期, " & _
+                            "請變更您的密碼, 否則將無法使用本系統(請至MES File/Change Password執行)" & vbNewLine & _
+                            "Your password will be expired after " & _
+                            colRS.Item(1).Item(1) & " days, Pls change your password in (MES File/Change Password function), or You can't use this system."
+
+                    End If
+                End If
+            End If
