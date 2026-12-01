@@ -1,98 +1,117 @@
-        public bool SubjectiveSave(string emp_id, string year, string month, string item, string detailItem, int record, decimal score, string comments, string title, int totalCount, string userid)
+var queryParams = new
+{
+    Emp_id = emp_id,
+    Year = year,
+    Month = month,
+    Item = item,
+    DetailItem = detailItem
+};
+
+ConfidentialSysLog.insertConfidential_SysLog("SES", this.userId, MethodBase.GetCurrentMethod().Name, Querysql, queryParams);
+var QueryResult = _dbConnection.Query<SubjectiveVM>(Querysql, queryParams).ToList();
+
+// ... 中間組裝 UPDATE / INSERT sql ...
+
+var execParams = new
+{
+    Emp_id = emp_id,
+    Year = year,
+    Month = month,
+    Item = item,
+    DetailItem = detailItem,
+    Record = record,
+    Score = score,
+    Comments = comments,
+    Title = title,
+    TotalCount = totalCount,
+    ModifierId = userid
+};
+
+ConfidentialSysLog.insertConfidential_SysLog("SES", this.userId, MethodBase.GetCurrentMethod().Name, sql, execParams);
+int resultcount = _dbConnection.Execute(sql, execParams);
+
+
+using Dapper;
+using System.Reflection;
+using System.Text.RegularExpressions;
+
+public static int insertConfidential_SysLog(
+    string sPlatform,
+    string sUserID,
+    string sExecFunction,
+    string sSQL,
+    object param = null)
+{
+    // 1. 若有傳入參數，將 :ParamName 替換為實際值（僅供 Log 紀錄用）
+    string fullSql = param != null ? BuildLogSql(sSQL, param) : sSQL;
+
+    // 2. 壓縮多餘空白與換行
+    fullSql = Regex.Replace(fullSql, @"\s+", " ").Trim();
+
+    // 3. 截斷長度（視 DB 欄位大小調整，若參數很多建議評估是否放寬 1000 字元限制）
+    if (fullSql.Length > 1000)
+    {
+        fullSql = fullSql.Substring(0, 1000);
+    }
+
+    // 4. 寫入 Log 本身也改用 Dapper 參數化，避免 SQL Injection 與單引號重複替換問題
+    const string sInsert = @"
+        INSERT INTO Rbl_Confidential_SysLog
+            (Sys_Platform, Empno, Execute_Time, Execute_Function, Execute_Sql)
+        VALUES
+            (:Platform, :UserID, TO_CHAR(SYSDATE, 'yyyymmdd hh24miss') || '000', :ExecFunction, :ExecSql)";
+
+    using (IDbConnection connection = new OracleConnection(AppConfig.ConnectString))
+    {
+        if (connection.State != ConnectionState.Open)
         {
-            // 對應 JSP Line 120 (Update) 和 Line 124 (Insert) 
-            string Querysql = string.Empty;
-            string sql = string.Empty;
-
-            Querysql = @"select *
-                      from Rbl_DL_Performance_subject
-                     where emp_id = :Emp_id
-                       and year = :Year
-                       and month = :Month
-                       and item = :Item
-                       and detailitem = :DetailItem";
-            ConfidentialSysLog.insertConfidential_SysLog("SES", this.userId, MethodBase.GetCurrentMethod().Name, Querysql);
-            var QueryResult = _dbConnection.Query<SubjectiveVM>(Querysql, new { Emp_id = emp_id, Year = year, Month = month, Item = item, DetailItem = detailItem }).ToList();
-
-            if (QueryResult.Count > 0)
-            {
-                sql = @"
-                    UPDATE Rbl_DL_Performance_subject 
-                    SET record = :Record, score = :Score, comments = :Comments,
-                        rankinga = FUN_GET_SUBJECT_RANKINGA(:Title, :Record, :TotalCount),
-                        updateuserid = :ModifierId, updatetime = TO_CHAR(SYSDATE,'yyyymmdd hh24miss') || '000'
-                    WHERE emp_id = :Emp_id
-                           and year = :Year
-                           and month = :Month
-                           and item = :Item
-                           and detailitem = :DetailItem";
-            }
-            else
-            {
-                sql = @"
-                    INSERT INTO Rbl_DL_Performance_subject 
-                    (emp_id, year, month, item, detailitem, record, score, comments, rankinga, createuserid, createtime)
-                    VALUES 
-                    (:Emp_Id, :Year, :Month, :Item, :DetailItem, :Record, :Score, :Comments, 
-                     FUN_GET_SUBJECT_RANKINGA(:Title, :Record, :TotalCount), 
-                     :ModifierId, TO_CHAR(SYSDATE,'yyyymmdd hh24miss')||'000')";
-            }
-            ConfidentialSysLog.insertConfidential_SysLog("SES", this.userId, MethodBase.GetCurrentMethod().Name, sql);
-            int resultcount = _dbConnection.Execute(sql, new { Emp_id = emp_id, Year = year, Month = month, Item = item, DetailItem = detailItem, Record = record, Score = score, Comments = comments, Title = title, TotalCount = totalCount, ModifierId = userid });
-
-            if (resultcount > 0) //表示更新成功
-            {
-                return true;
-            }
-            else
-            {
-                return false;
-            }
+            connection.Open();
         }
 
-        public static int insertConfidential_SysLog(String sPlatform, String sUserID, String sExecFunction, String sSQL)
+        return connection.Execute(sInsert, new
         {
-            int check_list = 0;
+            Platform = sPlatform,
+            UserID = sUserID,
+            ExecFunction = sExecFunction,
+            ExecSql = fullSql
+        });
+    }
+}
 
-            sSQL = sSQL.Replace("'", "''");
+/// <summary>
+/// 將 Dapper 參數物件代入 Oracle SQL 字串中（僅供 Log 檢視使用）
+/// </summary>
+private static string BuildLogSql(string sql, object param)
+{
+    string result = sql;
+    PropertyInfo[] props = param.GetType().GetProperties();
 
-            if (sSQL.Length > 1000)
-            {
-                sSQL = sSQL.Substring(0, 1000);
-            }
-            //----- <2> 將完整的 SQL insert into Rbl_Confidential_SysLog.
-            /*
-            String sInsert = "insert into Rbl_Confidential_SysLog(Sys_Platform,Empno,Execute_Time,Execute_Function,Execute_Sql) "+
-                                "values(?, ?, to_char(sysdate, 'yyyymmdd hh24miss' )|| '000', ?, "+
-                                    " decode(sign(lengthb( ? ) - 4000), 0, ? , 1, SUBSTRb( ? , LENGTHb( ? )-4000+1), ?  ) "+
-                                    ") ";
-            */
+    foreach (var prop in props)
+    {
+        object val = prop.GetValue(param);
+        string formattedVal = FormatOracleValue(val);
 
-            sSQL = Regex.Replace(sSQL, @"\s+", " ").Trim();
-            string sSQL_Safe = sSQL.Replace("'", "''");
+        // 使用 \b 避免 :Item 誤取代 :ItemDetail；RegexOptions.IgnoreCase 對應 Oracle 參數不分大小寫
+        string pattern = $@":{Regex.Escape(prop.Name)}\b";
+        result = Regex.Replace(result, pattern, formattedVal, RegexOptions.IgnoreCase);
+    }
 
-            // 使用 string.Format 方式組合字串
-            string sInsert = string.Format(
-                "insert into Rbl_Confidential_SysLog(Sys_Platform, Empno, Execute_Time, Execute_Function, Execute_Sql) " +
-                "values('{0}', '{1}', to_char(sysdate, 'yyyymmdd hh24miss') || '000', '{2}', '{3}')",
-                sPlatform,
-                sUserID,
-                sExecFunction,
-                sSQL_Safe
-            );
+    return result;
+}
 
-            using (IDbConnection connection = new OracleConnection(AppConfig.ConnectString))
-            {
-                if (connection.State != ConnectionState.Open)
-                {
-                    connection.Open();
-                }
+private static string FormatOracleValue(object value)
+{
+    if (value == null || value == DBNull.Value)
+        return "NULL";
 
-                using (IDbCommand command = connection.CreateCommand())
-                {
-                    command.CommandText = sInsert;
-                    command.ExecuteNonQuery();
-                }
-            }
-            return check_list;
-        }//   
+    if (value is string s)
+        return $"'{s.Replace("'", "''")}'";
+
+    if (value is DateTime dt)
+        return $"TO_DATE('{dt:yyyy-MM-dd HH:mm:ss}', 'YYYY-MM-DD HH24:MI:SS')";
+
+    if (value is bool b)
+        return b ? "1" : "0";
+
+    return value.ToString();
+}
