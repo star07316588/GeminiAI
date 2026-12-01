@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<!-- login.html / v1.3.0 / 2026-03-31 10:00 -->
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MES — 登入</title>
+
+  <link href="../Content/css/vuetify/vuetify.min.css" rel="stylesheet" />
+  <link href="../Content/css/mdi/materialdesignicons.min.css" rel="stylesheet" />
+  <!-- ★ 引用共用 Site CSS ★ -->
+  <link href="../Content/css/site.css" rel="stylesheet" />
+</head>
+<body>
+    <div id="app">
+        <!-- 背景網格與光暈 -->
+        <div class="grid-bg"></div>
+        <div class="glow-tl"></div>
+        <div class="glow-br"></div>
+
+        <v-app style="background:transparent;">
+            <div class="login-page">
+                <div class="login-card">
+                    <!-- 四角標記 -->
+                    <div class="cc tl"></div><div class="cc tr"></div>
+                    <div class="cc bl"></div><div class="cc br"></div>
+
+                    <!-- Loading Overlay -->
+                    <div class="loading-scan" v-if="loading">
+                        <div class="scan-line"></div>
+                        <div class="loading-text">AUTHENTICATING...</div>
+                    </div>
+
+                    <!-- Header -->
+                    <div class="card-header">
+                        <div class="sys-label">Manufacturing Execution System</div>
+                        <div class="sys-title">BE MES Portal</div>
+                        <div class="sys-sub">Server Host: {{ hostName }}</div>
+                        
+                    </div>
+
+                    <!-- Body -->
+                    <div class="card-body">
+
+                        <!-- 系統錯誤訊息 -->
+                        <div class="error-bar" v-if="errorMsg">
+                            <i class="mdi mdi-alert-octagon" style="color:var(--danger);font-size:16px;flex-shrink:0;"></i>
+                            <span class="error-bar-text">{{ errorMsg }}</span>
+                        </div>
+
+                        <!-- Operator ID -->
+                        <div class="field-wrap">
+                            <label class="field-label" for="inp-user">Operator ID</label>
+                            <div class="field-inner" :class="{'has-error': errors.userName}">
+                                <i class="mdi mdi-account-circle-outline field-icon-left"></i>
+                                <input id="inp-user"
+                                       class="field-input"
+                                       type="text"
+                                       v-model.trim="form.userName"
+                                       autocomplete="username"
+                                       placeholder="請輸入帳號"
+                                       :disabled="loading"
+                                       @keyup.enter="doLogin"
+                                       @blur="validateField('userName')" />
+                            </div>
+                            <div class="field-error">{{ errors.userName }}</div>
+                        </div>
+
+                        <!-- Password -->
+                        <div class="field-wrap" style="margin-bottom:22px;">
+                            <label class="field-label" for="inp-pwd">Password</label>
+                            <div class="field-inner" :class="{'has-error': errors.password}">
+                                <i class="mdi mdi-lock-outline field-icon-left"></i>
+                                <input id="inp-pwd"
+                                       class="field-input"
+                                       :type="showPwd ? 'text' : 'password'"
+                                       v-model="form.password"
+                                       autocomplete="current-password"
+                                       placeholder="請輸入密碼"
+                                       :disabled="loading"
+                                       @keyup.enter="doLogin"
+                                       @blur="validateField('password')" />
+                                <button type="button"
+                                        class="field-icon-right"
+                                        @click="showPwd = !showPwd"
+                                        :title="showPwd ? '隱藏密碼' : '顯示密碼'"
+                                        tabindex="-1">
+                                    <i class="mdi" :class="showPwd ? 'mdi-eye-off-outline' : 'mdi-eye-outline'"></i>
+                                </button>
+                            </div>
+                            <div class="field-error">{{ errors.password }}</div>
+                        </div>
+
+                        <!-- 登入按鈕 -->
+                        <button class="login-btn"
+                                type="button"
+                                :disabled="loading"
+                                @click="doLogin">
+                            <span class="btn-content">
+                                <i class="mdi mdi-login"></i>
+                                SIGN IN
+                            </span>
+                        </button>
+
+                    </div>
+
+                    <!-- Footer -->
+                    <div class="card-footer">
+                        <!--<span class="footer-info">{{ currentDate }}</span>
+                        <span class="footer-info">BUILD 0052</span>-->
+                        <span  class="footer-info" >本系統之表單內容可能涉及個人資料，僅限公司業務範圍內使用。<br />
+                            The content of the form(s) in this system may contain personal data, and shall only be used within the scope of MXIC's business.
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </v-app>
+    </div>
+
+    <script src="../Scripts/vue.min.js"></script>
+    <script src="../Scripts/vuetify.min.js"></script>
+    <script src="../Scripts/axios.min.js"></script>
+
+    <script>
+
+        function getAppRoot() {
+            var path = window.location.pathname;
+            var segments = path.split('/');
+            return segments.length > 1 ? '/' + segments[1] : '';
+        }
+
+        var root = getAppRoot();
+        console.log("root", root);
+
+        /* login.html / v1.3.0 / 2026-03-31 10:00 */
+        new Vue({
+            el: '#app',
+            vuetify: new Vuetify({
+                theme: {
+                    dark: false,
+                    themes: { light: { primary: '#1565C0', error: '#C62828' } }
+                }
+            }),
+
+            data: () => ({
+                loading: false,
+                showPwd: false,
+                errorMsg: '',
+                hostName: '',
+                form: { userName: '', password: '' },
+                errors: { userName: '', password: '' }
+            }),
+
+            computed: {
+                currentDate() {
+                    const d = new Date()
+                    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+                }
+            },
+            async created() {
+                const url = "/api/auth/get-host-name";
+                try {
+                    sessionStorage.removeItem('mes_server_host');
+                    const response = await fetch(url);
+                    if (!response.ok) {
+                        console.log(response)
+                    }
+                    else {
+                        const result = await response.json();
+                        console.log("hostName", result);
+                        this.hostName = result.host;
+                        sessionStorage.setItem('mes_server_host', result.host)
+                    }
+
+                } catch (error) {
+                    console.error(error.message);
+                }
+            },
+
+            methods: {
+                validateField(field) {
+                    if (field === 'userName') {
+                        this.errors.userName = this.form.userName ? '' : '請輸入操作員 ID'
+                    }
+                    if (field === 'password') {
+                        if (!this.form.password)
+                            this.errors.password = '請輸入密碼'
+                        else if (this.form.password.length < 4)
+                            this.errors.password = '密碼至少 4 碼'
+                        else
+                            this.errors.password = ''
+                    }
+                },
+                validateAll() {
+                    this.validateField('userName')
+                    this.validateField('password')
+                    return !this.errors.userName && !this.errors.password
+                },
+                async doLogin() {
+                    if (!this.validateAll()) return
+                    this.loading = true
+                    this.errorMsg = ''
+                    try {
+                        const res = await axios.post('/api/auth/login', {
+                            userName: this.form.userName,
+                            password: this.form.password
+                        }, { timeout: 15000 })
+
+                        const data = res.data
+                        if (data && data.success) {
+                            sessionStorage.setItem('mes_token', data.token)
+                            sessionStorage.setItem('mes_user', JSON.stringify(data.user || {}))
+                            sessionStorage.setItem('mes_loginId', data.user?.loginId || this.form.userName)
+                            sessionStorage.setItem('loginTime', Date.now().toString());
+                            //console.log(JSON.stringify(data.user || {}));
+                            //console.log(data.user?.loginId || this.form.userName);
+                            const lasturl = sessionStorage.getItem('mes_lasturl');
+                            if (lasturl){
+                                console.log(lasturl);
+                                sessionStorage.removeItem('mes_lasturl');
+                                window.location.href = lasturl;
+                            }
+                            else {
+                                window.location.href = '/Content/main.html';
+                            }
+                        } else {
+                            if (data?.message == 'PASSWORD_EXPIRED')
+                                this.errorMsg = 'Password expired 密碼已過期';
+                            else if (data?.message == 'LOGIN_FAILED')
+                                this.errorMsg = 'Login Failed 帳號或密碼錯誤';
+                            else
+                                this.errorMsg = data?.message || 'Login Failed 帳號或密碼錯誤'
+                        }
+                    } catch (err) {
+                        if (err.response) {
+                            const s = err.response.status
+                            if (s === 401) this.errorMsg = 'AUTH FAILED — 帳號或密碼錯誤'
+                            else if (s === 403) this.errorMsg = 'ACCESS DENIED — 帳號已停用'
+                            else this.errorMsg = `SERVER ERROR [${s}] — 請聯絡系統管理員`
+                        } else if (err.code === 'ECONNABORTED') {
+                            this.errorMsg = 'TIMEOUT — 伺服器無回應，請稍後重試'
+                        } else {
+                            this.errorMsg = 'NETWORK ERROR — 無法連線至伺服器'
+                        }
+                    } finally {
+                        this.loading = false
+                    }
+                }
+            }
+        })
+    </script>
+</body>
+</html>
