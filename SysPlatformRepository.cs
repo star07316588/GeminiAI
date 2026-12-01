@@ -31,5 +31,22 @@ and deleteflag = 'N'";
             IEnumerable<dynamic> sqlResult = await QueryAsync(sql, new { sys = "MES", userId });
             return sqlResult.Any();
         }
+
+        public async Task<int?> GetPasswordRemainingDaysAsync(string userName)
+        {
+            string sql = @"select agingperiod - (to_date(to_char(sysdate, 'yyyymmdd'), 'yyyymmdd') - to_date(lastpasswordchange, 'yyyymmdd')) as REMAINING_DAYS
+        from fwuserprofile
+        where username = :userName";
+        
+            IEnumerable<dynamic> sqlResult = await QueryAsync(sql, new { userName });
+            var row = sqlResult?.FirstOrDefault();
+        
+            if (row != null && row.REMAINING_DAYS != null)
+            {
+                return Convert.ToInt32(row.REMAINING_DAYS);
+            }
+        
+            return null;
+        }
     }
 }
