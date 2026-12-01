@@ -1,17 +1,98 @@
-            Dim sSQL As String, colRS As Collection
-            sSQL = "select agingperiod-(to_date(to_char(sysdate,'yyyymmdd'),'yyyymmdd')-to_date(lastpasswordchange,'yyyymmdd')) " & vbNewLine & _
-                    "from fwuserprofile" & vbNewLine & _
-                    "where username ='" & moFwOPR.ActiveUser.UserName & "'"
-                Set colRS = moProRawSql.QueryDatabase(sSQL)
-            If Not colRS Is Nothing Then
-                If colRS.Count > 0 Then
-                    If Val(colRS.Item(1).Item(1)) < 30 Then
-                        UtShowMsgBox "您的密碼有效期限將於 " & _
-                            colRS.Item(1).Item(1) & " 天後到期, " & _
-                            "請變更您的密碼, 否則將無法使用本系統(請至MES File/Change Password執行)" & vbNewLine & _
-                            "Your password will be expired after " & _
-                            colRS.Item(1).Item(1) & " days, Pls change your password in (MES File/Change Password function), or You can't use this system."
+        public bool SubjectiveSave(string emp_id, string year, string month, string item, string detailItem, int record, decimal score, string comments, string title, int totalCount, string userid)
+        {
+            // 對應 JSP Line 120 (Update) 和 Line 124 (Insert) 
+            string Querysql = string.Empty;
+            string sql = string.Empty;
 
-                    End If
-                End If
-            End If
+            Querysql = @"select *
+                      from Rbl_DL_Performance_subject
+                     where emp_id = :Emp_id
+                       and year = :Year
+                       and month = :Month
+                       and item = :Item
+                       and detailitem = :DetailItem";
+            ConfidentialSysLog.insertConfidential_SysLog("SES", this.userId, MethodBase.GetCurrentMethod().Name, Querysql);
+            var QueryResult = _dbConnection.Query<SubjectiveVM>(Querysql, new { Emp_id = emp_id, Year = year, Month = month, Item = item, DetailItem = detailItem }).ToList();
+
+            if (QueryResult.Count > 0)
+            {
+                sql = @"
+                    UPDATE Rbl_DL_Performance_subject 
+                    SET record = :Record, score = :Score, comments = :Comments,
+                        rankinga = FUN_GET_SUBJECT_RANKINGA(:Title, :Record, :TotalCount),
+                        updateuserid = :ModifierId, updatetime = TO_CHAR(SYSDATE,'yyyymmdd hh24miss') || '000'
+                    WHERE emp_id = :Emp_id
+                           and year = :Year
+                           and month = :Month
+                           and item = :Item
+                           and detailitem = :DetailItem";
+            }
+            else
+            {
+                sql = @"
+                    INSERT INTO Rbl_DL_Performance_subject 
+                    (emp_id, year, month, item, detailitem, record, score, comments, rankinga, createuserid, createtime)
+                    VALUES 
+                    (:Emp_Id, :Year, :Month, :Item, :DetailItem, :Record, :Score, :Comments, 
+                     FUN_GET_SUBJECT_RANKINGA(:Title, :Record, :TotalCount), 
+                     :ModifierId, TO_CHAR(SYSDATE,'yyyymmdd hh24miss')||'000')";
+            }
+            ConfidentialSysLog.insertConfidential_SysLog("SES", this.userId, MethodBase.GetCurrentMethod().Name, sql);
+            int resultcount = _dbConnection.Execute(sql, new { Emp_id = emp_id, Year = year, Month = month, Item = item, DetailItem = detailItem, Record = record, Score = score, Comments = comments, Title = title, TotalCount = totalCount, ModifierId = userid });
+
+            if (resultcount > 0) //表示更新成功
+            {
+                return true;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        public static int insertConfidential_SysLog(String sPlatform, String sUserID, String sExecFunction, String sSQL)
+        {
+            int check_list = 0;
+
+            sSQL = sSQL.Replace("'", "''");
+
+            if (sSQL.Length > 1000)
+            {
+                sSQL = sSQL.Substring(0, 1000);
+            }
+            //----- <2> 將完整的 SQL insert into Rbl_Confidential_SysLog.
+            /*
+            String sInsert = "insert into Rbl_Confidential_SysLog(Sys_Platform,Empno,Execute_Time,Execute_Function,Execute_Sql) "+
+                                "values(?, ?, to_char(sysdate, 'yyyymmdd hh24miss' )|| '000', ?, "+
+                                    " decode(sign(lengthb( ? ) - 4000), 0, ? , 1, SUBSTRb( ? , LENGTHb( ? )-4000+1), ?  ) "+
+                                    ") ";
+            */
+
+            sSQL = Regex.Replace(sSQL, @"\s+", " ").Trim();
+            string sSQL_Safe = sSQL.Replace("'", "''");
+
+            // 使用 string.Format 方式組合字串
+            string sInsert = string.Format(
+                "insert into Rbl_Confidential_SysLog(Sys_Platform, Empno, Execute_Time, Execute_Function, Execute_Sql) " +
+                "values('{0}', '{1}', to_char(sysdate, 'yyyymmdd hh24miss') || '000', '{2}', '{3}')",
+                sPlatform,
+                sUserID,
+                sExecFunction,
+                sSQL_Safe
+            );
+
+            using (IDbConnection connection = new OracleConnection(AppConfig.ConnectString))
+            {
+                if (connection.State != ConnectionState.Open)
+                {
+                    connection.Open();
+                }
+
+                using (IDbCommand command = connection.CreateCommand())
+                {
+                    command.CommandText = sInsert;
+                    command.ExecuteNonQuery();
+                }
+            }
+            return check_list;
+        }//   
