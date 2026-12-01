@@ -168,5 +168,34 @@ namespace MES.Net.Web.Controllers
             return Ok(new { success = true, data = "ok" });
         }
 #endif
+        [HttpPost, Route("login"), AllowAnonymous]
+        public async Task<IHttpActionResult> Login([FromBody] LoginViewModel model)
+        {
+            try
+            {
+                var user = await _authService.LoginAsync(model.UserName, model.Password, model.Device, model.ClientType);
+                
+                // 檢查密碼是否即將到期
+                string warningMessage = await _authService.GetPasswordExpiryWarningAsync(model.UserName);
+        
+                string id = Request.GetHeaderValue("X-User-ID");
+                string ip = Request.GetHeaderValue("X-Forwarded-For");
+                if (string.IsNullOrEmpty(ip))
+                {
+                    ip = (string)Request.Properties["ClientIP"];
+                }
+        
+                // 直接呼叫靜態 GenerateToken
+                string token = JwtTokenService.GenerateToken(user);
+                AppLogger.Info(this, $"User [{model.UserName} / {id}] login from {model.Device} / {model.ClientType} / {ip}");
+                string hostName = System.Net.Dns.GetHostName();
+        
+                return Ok(new { success = true, token, user, hostName, warningMessage });
+            }
+            catch (Exception ex)
+            {
+                return Ok(new { success = false, message = ex.Message });
+            }
+        }
     }
 }
