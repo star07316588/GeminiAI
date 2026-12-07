@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Add/Remove Configuration List</title>
+
+    <link href="/Content/css/mdi/materialdesignicons.min.css" rel="stylesheet">
+    <link href="/Content/css/vuetify/vuetify.min.css" rel="stylesheet">
+    <link href="/Content/css/site.css?v=260522" rel="stylesheet">
+
+    <style>
+        .form-panel {
+            background: #fff;
+            border: 1px solid #d0d7de;
+            border-radius: 4px;
+            padding: 10px;
+            margin-bottom: 10px;
+        }
+        .form-title {
+            font-size: 14px;
+            font-weight: bold;
+            color: #1565C0;
+            margin-bottom: 8px;
+            padding-bottom: 4px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+        .stage-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 10px;
+        }
+        .stage-bar label {
+            font-weight: 600;
+            font-size: 13px;
+            margin: 0;
+        }
+        .stage-bar select {
+            border: 1px solid #ccc;
+            border-radius: 3px;
+            padding: 4px 10px;
+            font-size: 13px;
+            min-width: 140px;
+            background-color: #fff;
+        }
+        .grid-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+        .grid-table th,
+        .grid-table td {
+            border: 1px solid #ccc;
+            padding: 4px 6px;
+            text-align: center;
+            vertical-align: middle;
+        }
+        .grid-table thead th {
+            background-color: #f0f3f7;
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            font-weight: 600;
+            white-space: nowrap;
+        }
+        .grid-table input[type="text"] {
+            width: 100%;
+            box-sizing: border-box;
+            border: 1px solid #ccc;
+            border-radius: 2px;
+            padding: 3px 6px;
+            font-size: 13px;
+            background-color: #fff;
+        }
+        .grid-table input[type="text"]:focus {
+            outline: none;
+            border-color: #1976d2;
+            background-color: #f5faff;
+        }
+        .grid-table input[type="text"][readonly] {
+            background-color: #e9ecef;
+            color: #333;
+            border-color: #d6d8db;
+            cursor: default;
+        }
+    </style>
+</head>
+<body>
+    <div id="app" data-app>
+        <div class="page-layout">
+            <mes-toolbar title="Add/Remove Configuration List (FviAllCfg)"></mes-toolbar>
+
+            <div class="page-body">
+                <!-- Stage 選擇區 -->
+                <div class="form-panel">
+                    <div class="stage-bar">
+                        <label for="cboStage">Stage:</label>
+                        <select id="cboStage" v-model="selectedStage" @change="loadCfgList">
+                            <option value=""></option>
+                            <option value="WS">WS</option>
+                            <option value="FT">FT</option>
+                        </select>
+                    </div>
+
+                    <div class="form-title">
+                        <i class="mdi mdi-table"></i> Configuration List
+                        <span style="float: right; font-weight: normal; font-size: 12px; color: #555;">
+                            已存檔: {{ existingCount }} | 新增中: {{ newCount }}
+                        </span>
+                    </div>
+
+                    <div style="overflow-x: auto; max-height: calc(100vh - 280px); overflow-y: auto;">
+                        <table class="grid-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 45px;">No.</th>
+                                    <th style="width: 40px;"></th>
+                                    <th style="width: 200px;">ConfiName</th>
+                                    <th>ConfiDesc</th>
+                                    <th style="width: 120px;">CreateUser</th>
+                                    <th style="width: 170px;">CreateTime</th>
+                                    <th style="width: 40px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="(row, index) in cfgList" :key="index">
+                                    <td>{{ index + 1 }}</td>
+                                    <td>
+                                        <input type="checkbox" v-model="row.checked">
+                                    </td>
+                                    <td>
+                                        <input type="text"
+                                               ref="nameInputs"
+                                               v-model="row.confiName"
+                                               :readonly="row.isExisting"
+                                               @input="onConfiNameInput(row)"
+                                               @keyup.enter="handleEnter(index)"
+                                               @keydown.down.prevent="handleDown(index)"
+                                               @keydown.up.prevent="handleUp(index)">
+                                    </td>
+                                    <td>
+                                        <input type="text"
+                                               v-model="row.confiDesc"
+                                               :readonly="row.isExisting"
+                                               @keyup.enter="handleEnter(index)"
+                                               @keydown.down.prevent="handleDown(index)"
+                                               @keydown.up.prevent="handleUp(index)">
+                                    </td>
+                                    <td><input type="text" v-model="row.createUser" readonly></td>
+                                    <td><input type="text" v-model="row.createTime" readonly></td>
+                                    <td>
+                                        <button v-if="!row.isExisting"
+                                                type="button"
+                                                @click="removeNewRow(index)"
+                                                title="移除此新增列"
+                                                style="border: none; background: transparent; cursor: pointer; color: #d32f2f; font-weight: bold;">✖</button>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td colspan="7" style="text-align: left; padding: 4px;">
+                                        <button type="button"
+                                                @click="addNewRow"
+                                                style="border: 1px dashed #ccc; background: #f9f9f9; padding: 4px 12px; cursor: pointer; color: #1565C0; font-size: 13px; width: 100%;">
+                                            ➕ 點擊或按 [ ↓ ] / [ Enter ] 向下新增一列
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 底部操作按鈕列 -->
+                <mes-action-bar :buttons="actionButtons"
+                                :auto-add-close="true"
+                                @action="onAction"></mes-action-bar>
+            </div>
+
+            <mes-statusbar :msg="statusMsg" :msg-type="statusMsgType"></mes-statusbar>
+        </div>
+    </div>
+
+    <script src="/Scripts/vue.min.js"></script>
+    <script src="/Scripts/vuetify.min.js"></script>
+    <script src="/Scripts/mes-util.js?v=260522"></script>
+    <script src="/Scripts/mes-action-bar.js"></script>
+
+    <script>
+        Vue.use(VMessageBox);
+
+        function formatNowMesTime() {
+            const d = new Date();
+            const pad = n => String(n).padStart(2, '0');
+            return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}000`;
+        }
+
+        function getCurrentUser() {
+            return sessionStorage.getItem('mes_loginId') || localStorage.getItem('userId') || '';
+        }
+
+        function createNewRow() {
+            return {
+                isExisting: false,
+                checked: true, // 對應原 VB6 新增列預設勾選
+                confiName: '',
+                confiDesc: '',
+                createUser: getCurrentUser(),
+                createTime: formatNowMesTime()
+            };
+        }
+
+        var vapp = new Vue({
+            el: '#app',
+            data() {
+                return {
+                    isLoading: false,
+                    selectedStage: '',
+                    cfgList: [createNewRow()],
+                    statusMsg: 'READY',
+                    statusMsgType: ''
+                };
+            },
+
+            computed: {
+                existingCount() {
+                    return this.cfgList.filter(r => r.isExisting).length;
+                },
+                newCount() {
+                    return this.cfgList.filter(r => !r.isExisting).length;
+                },
+                selectedExistingRows() {
+                    return this.cfgList.filter(r => r.isExisting && r.checked);
+                },
+                selectedNewRows() {
+                    return this.cfgList.filter(r => !r.isExisting && r.checked);
+                },
+                actionButtons() {
+                    return [
+                        {
+                            action: 'delete',
+                            label: '刪除',
+                            icon: 'mdi-delete',
+                            color: 'error',
+                            disabled: this.isLoading || this.selectedExistingRows.length === 0
+                        },
+                        {
+                            action: 'save',
+                            label: '儲存',
+                            icon: 'mdi-content-save',
+                            color: 'primary',
+                            disabled: this.isLoading || this.selectedNewRows.length === 0
+                        }
+                    ];
+                }
+            },
+
+            methods: {
+                /* ── 切換 Stage 時重新查詢清單 (對應 cboStage_Click) ── */
+                async loadCfgList() {
+                    if (!this.selectedStage) {
+                        this.cfgList = [createNewRow()];
+                        this.setStatus('READY', '');
+                        return;
+                    }
+
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('QUERYING...', 'info');
+
+                    try {
+                        const response = await mesfetch(`/api/FviAllCfg/List?stage=${encodeURIComponent(this.selectedStage)}`);
+                        if (response.success || response.Success) {
+                            const data = response.data || response.Data || [];
+                            this.cfgList = data.map(item => ({
+                                isExisting: true,
+                                checked: false,
+                                confiName: item.ConfiName || item.confiName || '',
+                                confiDesc: item.ConfiDesc || item.confiDesc || '',
+                                createUser: item.CreateUser || item.createUser || '',
+                                createTime: item.CreateTime || item.createTime || ''
+                            }));
+                            this.setStatus(`LOADED ${this.cfgList.length} ROWS`, 'success');
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '查詢失敗');
+                            this.setStatus('QUERY FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('GetCfgList Error:', error);
+                        VMessageBox.alert('查詢發生錯誤', 'Error');
+                        this.setStatus('QUERY ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
+
+                /* ── 儲存新增列 (對應 cmdSave_Click) ── */
+                async doSave() {
+                    if (!this.selectedStage) {
+                        VMessageBox.alert('Please select stage!!');
+                        return;
+                    }
+
+                    const targetRows = this.selectedNewRows;
+                    if (targetRows.length === 0) {
+                        VMessageBox.alert('Please check up the CheckBox!');
+                        return;
+                    }
+
+                    for (const r of targetRows) {
+                        if (!(r.confiName || '').trim()) {
+                            VMessageBox.alert('Please input config name!!');
+                            return;
+                        }
+                    }
+
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('SAVING...', 'info');
+
+                    try {
+                        const req = {
+                            Stage: this.selectedStage,
+                            UserId: getCurrentUser(),
+                            Items: targetRows.map(r => ({
+                                ConfiName: (r.confiName || '').trim().toUpperCase(),
+                                ConfiDesc: r.confiDesc || ''
+                            }))
+                        };
+
+                        const response = await mesfetch('/api/FviAllCfg/Save', req);
+                        if (response.success || response.Success) {
+                            VMessageBox.alert(response.message || response.Message || '儲存成功');
+                            await this.loadCfgList();
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '儲存失敗');
+                            this.setStatus('SAVE FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('Save Error:', error);
+                        VMessageBox.alert('儲存發生錯誤', 'Error');
+                        this.setStatus('SAVE ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
+
+                /* ── 刪除既有列 (對應 cmdRemove_Click) ── */
+                async doDelete() {
+                    if (!this.selectedStage) {
+                        VMessageBox.alert('Please select stage!!');
+                        return;
+                    }
+
+                    const targetRows = this.selectedExistingRows;
+                    if (targetRows.length === 0) {
+                        VMessageBox.alert('Please check up the CheckBox!');
+                        return;
+                    }
+
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('DELETING...', 'info');
+
+                    try {
+                        const req = {
+                            Stage: this.selectedStage,
+                            Items: targetRows.map(r => ({
+                                ConfiName: r.confiName,
+                                ConfiDesc: r.confiDesc,
+                                CreateUser: r.createUser,
+                                CreateTime: r.createTime
+                            }))
+                        };
+
+                        const response = await mesfetch('/api/FviAllCfg/Delete', req);
+                        if (response.success || response.Success) {
+                            VMessageBox.alert(response.message || response.Message || '刪除成功');
+                            await this.loadCfgList();
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '刪除失敗');
+                            this.setStatus('DELETE FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('Delete Error:', error);
+                        VMessageBox.alert('刪除發生錯誤', 'Error');
+                        this.setStatus('DELETE ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
+
+                /* ── 輸入與列操作 ── */
+                onConfiNameInput(row) {
+                    if (!row.isExisting && row.confiName) {
+                        row.confiName = row.confiName.toUpperCase();
+                    }
+                },
+
+                handleEnter(index) {
+                    if (index === this.cfgList.length - 1) {
+                        this.addNewRow();
+                    } else {
+                        this.focusRow(index + 1);
+                    }
+                },
+
+                handleDown(index) {
+                    if (index === this.cfgList.length - 1) {
+                        this.addNewRow();
+                    } else {
+                        this.focusRow(index + 1);
+                    }
+                },
+
+                handleUp(index) {
+                    if (index > 0) {
+                        this.focusRow(index - 1);
+                    }
+                },
+
+                addNewRow() {
+                    this.cfgList.push(createNewRow());
+                    this.$nextTick(() => {
+                        this.focusRow(this.cfgList.length - 1);
+                    });
+                },
+
+                removeNewRow(index) {
+                    if (!this.cfgList[index].isExisting) {
+                        this.cfgList.splice(index, 1);
+                    }
+                },
+
+                focusRow(index) {
+                    const inputs = this.$refs.nameInputs;
+                    if (inputs && inputs[index]) {
+                        inputs[index].focus();
+                    }
+                },
+
+                doClose() {
+                    window.location.href = '/Content/F5.html';
+                },
+
+                onAction(action) {
+                    const map = {
+                        delete: this.doDelete,
+                        save: this.doSave,
+                        close: this.doClose
+                    };
+                    if (map[action]) map[action].call(this);
+                },
+
+                setStatus(msg, type) {
+                    this.statusMsg = msg;
+                    this.statusMsgType = type || '';
+                }
+            }
+        });
+    </script>
+</body>
+</html>
