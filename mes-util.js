@@ -21,7 +21,9 @@ window.checkAuth = async function () {
     if (relogin) {
         sessionStorage.setItem('mes_lasturl', window.location.href);
         //window.location.replace('/Content/login.html');
-        window.location.replace((window.root || '/') + 'Home/Login');
+        var root = getAppRoot();
+console.log("mesutil root", root);
+        window.location.replace(root + 'Home/Login');
         return false;
     }
 
@@ -68,7 +70,10 @@ async function mesfetch(url, body, options = {}) {
   }
 
   try {
-    const response = await fetch(url, finalOptions);
+    if (url.startsWith('/')) url = url.substring(1);
+    var root = getAppRoot();
+//    console.log ('app root', root + url);
+    const response = await fetch(root + url, finalOptions);
 
     if (!response.ok) {
       throw new Error(`HTTP error! status: ${response.status}`);
@@ -80,7 +85,24 @@ async function mesfetch(url, body, options = {}) {
     throw error;
   }
 }
-
+function getAppRoot() {
+  var root = '/';
+  if (window.root) 
+    root = window.root;
+  else {
+    const approot = sessionStorage.getItem('approot');
+    if (approot) 
+      root = approot;
+    else {
+      var path = window.location.pathname;
+      var segments = path.split('/');
+      root = segments.length > 1 ? '/' + segments[1] : '';
+      if (root == 'Content' || root == 'Script') return '/';
+    }
+  }
+  if (!root.endsWith('/')) root += '/';
+  return root;
+}
 // 檢查登入是否過期 (現在是半小時)
 function isSessionExpired() {
   const loginTimeStr = sessionStorage.getItem('loginTime');
@@ -170,7 +192,7 @@ Vue.component('mes-toolbar', {
     <div class="mes-toolbar">
       <div class="tb-logo">
         <div class="tb-logo-hex"></div>
-        <span class="tb-logo-text">BE MES</span>
+        <span class="tb-logo-text">CAT</span>
       </div>
 
       <span v-if="title" class="tb-title"
@@ -224,10 +246,11 @@ Vue.component('mes-statusbar', {
     msg:     { type: String, default: '' },
     msgType: { type: String, default: '' }
   },
-  data () { return { clock: '' } },
+  data () { return { clock: '', serverhost: '' } },
   mounted () {
     this.tick()
-    this._t = setInterval(this.tick, 1000)
+      this._t = setInterval(this.tick, 1000)
+      this.serverhost = sessionStorage.getItem('mes_server_host')
   },
   beforeDestroy () { clearInterval(this._t) },
   methods: {
@@ -253,7 +276,10 @@ Vue.component('mes-statusbar', {
       <!-- 狀態訊息 -->
       <span v-if="msg" class="sb-msg" :class="msgType">{{ msg }}</span>
       <div v-if="msg" class="sb-divider"></div>
-
+      <div class="sb-item"> <!-- Server Host-->
+        Server: 
+        <span class="sb-val ok" >{{ serverhost }}</span>
+      </div>
       <!-- 固定：日期時間 -->
       <div class="sb-item">
         <i class="mdi mdi-clock-outline" style="font-size:11px;"></i>
