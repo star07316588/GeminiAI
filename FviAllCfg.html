@@ -5,9 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Add/Remove Configuration List</title>
 
-    <link href="/Content/css/mdi/materialdesignicons.min.css" rel="stylesheet">
-    <link href="/Content/css/vuetify/vuetify.min.css" rel="stylesheet">
-    <link href="/Content/css/site.css?v=260522" rel="stylesheet">
+    <link href="../css/mdi/materialdesignicons.min.css" rel="stylesheet">
+    <link href="../css/vuetify/vuetify.min.css" rel="stylesheet">
+    <link href="../css/site.css" rel="stylesheet">
 
     <style>
         .form-panel {
@@ -17,6 +17,7 @@
             padding: 10px;
             margin-bottom: 10px;
         }
+
         .form-title {
             font-size: 14px;
             font-weight: bold;
@@ -25,65 +26,74 @@
             padding-bottom: 4px;
             border-bottom: 1px solid #e0e0e0;
         }
+
         .stage-bar {
             display: flex;
             align-items: center;
             gap: 10px;
             margin-bottom: 10px;
         }
-        .stage-bar label {
-            font-weight: 600;
-            font-size: 13px;
-            margin: 0;
-        }
-        .stage-bar select {
-            border: 1px solid #ccc;
-            border-radius: 3px;
-            padding: 4px 10px;
-            font-size: 13px;
-            min-width: 140px;
-            background-color: #fff;
-        }
+
+            .stage-bar label {
+                font-weight: 600;
+                font-size: 13px;
+                margin: 0;
+            }
+
+            .stage-bar select {
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 4px 10px;
+                font-size: 13px;
+                min-width: 140px;
+                background-color: #fff;
+            }
+
         .grid-table {
             width: 100%;
             border-collapse: collapse;
             font-size: 13px;
         }
-        .grid-table th,
-        .grid-table td {
-            border: 1px solid #ccc;
-            padding: 4px 6px;
-            text-align: center;
-            vertical-align: middle;
-        }
-        .grid-table thead th {
-            background-color: #f0f3f7;
-            position: sticky;
-            top: 0;
-            z-index: 1;
-            font-weight: 600;
-            white-space: nowrap;
-        }
-        .grid-table input[type="text"] {
-            width: 100%;
-            box-sizing: border-box;
-            border: 1px solid #ccc;
-            border-radius: 2px;
-            padding: 3px 6px;
-            font-size: 13px;
-            background-color: #fff;
-        }
-        .grid-table input[type="text"]:focus {
-            outline: none;
-            border-color: #1976d2;
-            background-color: #f5faff;
-        }
-        .grid-table input[type="text"][readonly] {
-            background-color: #e9ecef;
-            color: #333;
-            border-color: #d6d8db;
-            cursor: default;
-        }
+
+            .grid-table th,
+            .grid-table td {
+                border: 1px solid #ccc;
+                padding: 4px 6px;
+                text-align: center;
+                vertical-align: middle;
+            }
+
+            .grid-table thead th {
+                background-color: #f0f3f7;
+                position: sticky;
+                top: 0;
+                z-index: 1;
+                font-weight: 600;
+                white-space: nowrap;
+            }
+
+            .grid-table input[type="text"] {
+                width: 100%;
+                box-sizing: border-box;
+                border: 1px solid #ccc;
+                border-radius: 2px;
+                padding: 3px 6px;
+                font-size: 13px;
+                background-color: #fff;
+            }
+
+                .grid-table input[type="text"]:focus {
+                    outline: none;
+                    border-color: #1976d2;
+                    background-color: #f5faff;
+                }
+
+                .grid-table input[type="text"][readonly] {
+                    background-color: #e9ecef;
+                    color: #333;
+                    border-color: #d6d8db;
+                    cursor: default;
+                }
     </style>
 </head>
 <body>
@@ -154,7 +164,9 @@
                                                 type="button"
                                                 @click="removeNewRow(index)"
                                                 title="移除此新增列"
-                                                style="border: none; background: transparent; cursor: pointer; color: #d32f2f; font-weight: bold;">✖</button>
+                                                style="border: none; background: transparent; cursor: pointer; color: #d32f2f; font-weight: bold;">
+                                            ✖
+                                        </button>
                                     </td>
                                 </tr>
                                 <tr>
@@ -181,10 +193,10 @@
         </div>
     </div>
 
-    <script src="/Scripts/vue.min.js"></script>
-    <script src="/Scripts/vuetify.min.js"></script>
-    <script src="/Scripts/mes-util.js?v=260522"></script>
-    <script src="/Scripts/mes-action-bar.js"></script>
+    <script src="../../Scripts/vue.min.js"></script>
+    <script src="../../Scripts/vuetify.min.js"></script>
+    <script src="../../Scripts/mes-util.js?v=260522"></script>
+    <script src="../../Scripts/mes-action-bar.js"></script>
 
     <script>
         Vue.use(VMessageBox);
@@ -268,8 +280,12 @@
                     document.body.style.cursor = 'wait';
                     this.setStatus('QUERYING...', 'info');
 
+                    const req = {
+                        Stage: this.selectedStage
+                    };
+
                     try {
-                        const response = await mesfetch(`/api/FviAllCfg/List?stage=${encodeURIComponent(this.selectedStage)}`);
+                        const response = await mesfetch("/api/FviAllCfg/List", req);
                         if (response.success || response.Success) {
                             const data = response.data || response.Data || [];
                             this.cfgList = data.map(item => ({
@@ -443,7 +459,7 @@
                 },
 
                 doClose() {
-                    window.location.href = '/Content/F5.html';
+                    window.history.back();
                 },
 
                 onAction(action) {
