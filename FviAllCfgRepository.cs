@@ -1,43 +1,43 @@
-using Dapper;
+using CAT.NET.DTOs;
 using Oracle.ManagedDataAccess.Client;
 using System.Collections.Generic;
 using System.Data;
 using System.Threading.Tasks;
-using MES.Models.Dto.FviAllCfg;
+using Dapper;
+using System.Configuration;
 
-namespace MES.Repositories
+namespace CAT.Net.Repository.CustomTable
 {
     public class FviAllCfgRepository
     {
         private readonly string _connectionString;
 
-        public FviAllCfgRepository(string connectionString)
+        private readonly IDbConnection _dbConnection;
+        private static readonly string _connString = ConfigurationManager.ConnectionStrings["MESDB"]?.ConnectionString;
+        public FviAllCfgRepository()
         {
-            _connectionString = connectionString;
+            _dbConnection = new OracleConnection(_connString);
         }
 
         public IDbConnection CreateConnection()
         {
-            return new OracleConnection(_connectionString);
+            return new OracleConnection(_connString);
         }
 
         // 查詢指定 Stage 的設定清單 (對應原 VB6 GetCfgList)
         public async Task<IEnumerable<FviCfgItemDto>> GetCfgListAsync(string stage)
         {
-            using (IDbConnection conn = new OracleConnection(_connectionString))
-            {
-                var sql = @"
-                    SELECT UPPER(CONFI_NAME) AS ConfiName,
-                           CONFI_DESC        AS ConfiDesc,
-                           CREATEUSERID      AS CreateUser,
-                           CREATETIME        AS CreateTime
-                    FROM TBL_FVI_CONFI_LIST
-                    WHERE STAGE = :Stage
-                      AND DELETEFLAG = 'N'
-                    ORDER BY CREATETIME";
+            var sql = @"
+                SELECT UPPER(CONFINAME) AS ConfiName,
+                        CONFIDESC        AS ConfiDesc,
+                        CREATEUSERID      AS CreateUser,
+                        CREATETIME        AS CreateTime
+                FROM TBL_FVI_CONFI_LIST
+                WHERE STAGE = :Stage
+                    AND DELETEFLAG = 'N'
+                ORDER BY CREATETIME";
 
-                return await conn.QueryAsync<FviCfgItemDto>(sql, new { Stage = stage });
-            }
+            return await _dbConnection.QueryAsync<FviCfgItemDto>(sql, new { Stage = stage });
         }
 
         // 新增設定 (對應原 VB6 InsertTblFviConfiList)
@@ -51,8 +51,8 @@ namespace MES.Repositories
             var sql = @"
                 INSERT INTO TBL_FVI_CONFI_LIST (
                     STAGE,
-                    CONFI_NAME,
-                    CONFI_DESC,
+                    CONFINAME,
+                    CONFIDESC,
                     CREATEUSERID,
                     CREATETIME,
                     DELETEFLAG
@@ -89,26 +89,43 @@ namespace MES.Repositories
                 CreateTime = item.CreateTime
             };
 
+
             var updateSql = @"
                 UPDATE TBL_FVI_CONFI_LIST
                 SET DELETEFLAG = 'Y'
                 WHERE STAGE = :Stage
-                  AND UPPER(CONFI_NAME) = :ConfiName
-                  AND CREATEUSERID = :CreateUser
-                  AND CREATETIME = :CreateTime
+                  AND UPPER(CONFINAME) = :ConfiName
                   AND DELETEFLAG = 'N'";
 
-            await conn.ExecuteAsync(updateSql, param, trans);
+            if (!string.IsNullOrEmpty(param.CreateUser))
+            {
+                updateSql += "AND CREATEUSERID = :CreateUser";
+            }
+
+            if (!string.IsNullOrEmpty(param.CreateTime))
+            {
+                updateSql += "AND CREATETIME = :CreateTime";
+            }
+
+            int i = await conn.ExecuteAsync(updateSql, param, trans);
 
             var deleteSql = @"
                 DELETE FROM TBL_FVI_CONFI_LIST
                 WHERE STAGE = :Stage
-                  AND UPPER(CONFI_NAME) = :ConfiName
-                  AND CREATEUSERID = :CreateUser
-                  AND CREATETIME = :CreateTime
+                  AND UPPER(CONFINAME) = :ConfiName
                   AND DELETEFLAG = 'Y'";
 
-            await conn.ExecuteAsync(deleteSql, param, trans);
+            if (!string.IsNullOrEmpty(param.CreateUser))
+            {
+                deleteSql += "AND CREATEUSERID = :CreateUser";
+            }
+
+            if (!string.IsNullOrEmpty(param.CreateTime))
+            {
+                deleteSql += "AND CREATETIME = :CreateTime";
+            }
+
+            int j = await conn.ExecuteAsync(deleteSql, param, trans);
         }
     }
 }
