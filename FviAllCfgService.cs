@@ -1,11 +1,15 @@
+using CAT.Net.Repository.CommonTable;
+using CAT.Net.Repository.CustomTable;
+using CAT.NET.DTOs;
+using MES.Net.Infrastructure.Logging;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
-using MES.Models.Dto.FviAllCfg;
-using MES.Repositories;
+using System.Web;
 
-namespace MES.Services
+namespace CAT.Net.Services.CustomTable
 {
     public class FviAllCfgService
     {
@@ -14,6 +18,11 @@ namespace MES.Services
         public FviAllCfgService(FviAllCfgRepository repository)
         {
             _repository = repository;
+        }
+
+        public FviAllCfgService()
+        {
+            _repository = new FviAllCfgRepository();
         }
 
         public async Task<IEnumerable<FviCfgItemDto>> GetCfgListAsync(string stage)
