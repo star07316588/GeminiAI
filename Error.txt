@@ -1,117 +1,55 @@
-var queryParams = new
-{
-    Emp_id = emp_id,
-    Year = year,
-    Month = month,
-    Item = item,
-    DetailItem = detailItem
-};
-
-ConfidentialSysLog.insertConfidential_SysLog("SES", this.userId, MethodBase.GetCurrentMethod().Name, Querysql, queryParams);
-var QueryResult = _dbConnection.Query<SubjectiveVM>(Querysql, queryParams).ToList();
-
-// ... 中間組裝 UPDATE / INSERT sql ...
-
-var execParams = new
-{
-    Emp_id = emp_id,
-    Year = year,
-    Month = month,
-    Item = item,
-    DetailItem = detailItem,
-    Record = record,
-    Score = score,
-    Comments = comments,
-    Title = title,
-    TotalCount = totalCount,
-    ModifierId = userid
-};
-
-ConfidentialSysLog.insertConfidential_SysLog("SES", this.userId, MethodBase.GetCurrentMethod().Name, sql, execParams);
-int resultcount = _dbConnection.Execute(sql, execParams);
-
-
-using Dapper;
-using System.Reflection;
-using System.Text.RegularExpressions;
-
-public static int insertConfidential_SysLog(
-    string sPlatform,
-    string sUserID,
-    string sExecFunction,
-    string sSQL,
-    object param = null)
-{
-    // 1. 若有傳入參數，將 :ParamName 替換為實際值（僅供 Log 紀錄用）
-    string fullSql = param != null ? BuildLogSql(sSQL, param) : sSQL;
-
-    // 2. 壓縮多餘空白與換行
-    fullSql = Regex.Replace(fullSql, @"\s+", " ").Trim();
-
-    // 3. 截斷長度（視 DB 欄位大小調整，若參數很多建議評估是否放寬 1000 字元限制）
-    if (fullSql.Length > 1000)
-    {
-        fullSql = fullSql.Substring(0, 1000);
-    }
-
-    // 4. 寫入 Log 本身也改用 Dapper 參數化，避免 SQL Injection 與單引號重複替換問題
-    const string sInsert = @"
-        INSERT INTO Rbl_Confidential_SysLog
-            (Sys_Platform, Empno, Execute_Time, Execute_Function, Execute_Sql)
-        VALUES
-            (:Platform, :UserID, TO_CHAR(SYSDATE, 'yyyymmdd hh24miss') || '000', :ExecFunction, :ExecSql)";
-
-    using (IDbConnection connection = new OracleConnection(AppConfig.ConnectString))
-    {
-        if (connection.State != ConnectionState.Open)
+        [HttpPost, Route("List")]
+        public async Task<IHttpActionResult> GetList([FromBody] FviCfgSaveRequest req)
         {
-            connection.Open();
+            try
+            {
+                var result = await _service.GetCfgListAsync(req.Stage);
+                return Ok(new { success = true, data = result });
+            }
+            catch (Exception ex)
+            {
+                return Ok(new { success = false, message = ex.Message });
+            }
         }
 
-        return connection.Execute(sInsert, new
-        {
-            Platform = sPlatform,
-            UserID = sUserID,
-            ExecFunction = sExecFunction,
-            ExecSql = fullSql
-        });
-    }
-}
+                async loadCfgList() {
+                    if (!this.selectedStage) {
+                        this.cfgList = [createNewRow()];
+                        this.setStatus('READY', '');
+                        return;
+                    }
 
-/// <summary>
-/// 將 Dapper 參數物件代入 Oracle SQL 字串中（僅供 Log 檢視使用）
-/// </summary>
-private static string BuildLogSql(string sql, object param)
-{
-    string result = sql;
-    PropertyInfo[] props = param.GetType().GetProperties();
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('QUERYING...', 'info');
 
-    foreach (var prop in props)
-    {
-        object val = prop.GetValue(param);
-        string formattedVal = FormatOracleValue(val);
+                    const req = {
+                        Stage: this.selectedStage
+                    };
 
-        // 使用 \b 避免 :Item 誤取代 :ItemDetail；RegexOptions.IgnoreCase 對應 Oracle 參數不分大小寫
-        string pattern = $@":{Regex.Escape(prop.Name)}\b";
-        result = Regex.Replace(result, pattern, formattedVal, RegexOptions.IgnoreCase);
-    }
-
-    return result;
-}
-
-private static string FormatOracleValue(object value)
-{
-    if (value == null || value == DBNull.Value)
-        return "NULL";
-
-    if (value is string s)
-        return $"'{s.Replace("'", "''")}'";
-
-    if (value is DateTime dt)
-        return $"TO_DATE('{dt:yyyy-MM-dd HH:mm:ss}', 'YYYY-MM-DD HH24:MI:SS')";
-
-    if (value is bool b)
-        return b ? "1" : "0";
-
-    return value.ToString();
-}
+                    try {
+                        const response = await mesfetch("/api/FviAllCfg/List", req);
+                        if (response.success || response.Success) {
+                            const data = response.data || response.Data || [];
+                            this.cfgList = data.map(item => ({
+                                isExisting: true,
+                                checked: false,
+                                confiName: item.ConfiName || item.confiName || '',
+                                confiDesc: item.ConfiDesc || item.confiDesc || '',
+                                createUser: item.CreateUser || item.createUser || '',
+                                createTime: item.CreateTime || item.createTime || ''
+                            }));
+                            this.setStatus(`LOADED ${this.cfgList.length} ROWS`, 'success');
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '查詢失敗');
+                            this.setStatus('QUERY FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('GetCfgList Error:', error);
+                        VMessageBox.alert('查詢發生錯誤', 'Error');
+                        this.setStatus('QUERY ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
