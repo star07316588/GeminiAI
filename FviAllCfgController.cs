@@ -1,38 +1,46 @@
-using Microsoft.AspNetCore.Mvc;
+using CAT.Net.Services.CustomTable;
+using CAT.NET.DTOs;
+using MES.Net.Infrastructure.Logging;
+using MES.Net.Web.Filters;
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Threading.Tasks;
-using MES.Models.Dto.FviAllCfg;
-using MES.Services;
+using System.Web.Http;
 
-namespace MES.Controllers.API
+namespace CAT.Net.Controllers.CustomTable
 {
-    [Route("api/[controller]")]
-    [ApiController]
-    public class FviAllCfgController : ControllerBase
+    [RoutePrefix("api/FviAllCfg")]
+    public class FviAllCfgController : ApiController
     {
         private readonly FviAllCfgService _service;
-
-        public FviAllCfgController(FviAllCfgService service)
+        public FviAllCfgController()
         {
-            _service = service;
+            _service = new FviAllCfgService();
         }
+        public FviAllCfgController(FviAllCfgService FviAllCfservice)
+        {
 
-        [HttpGet("List")]
-        public async Task<IActionResult> GetList([FromQuery] string stage)
+            _service = FviAllCfservice;
+        }
+        [HttpPost, Route("List")]
+        public async Task<IHttpActionResult> GetList([FromBody] FviCfgSaveRequest req)
         {
             try
             {
-                var result = await _service.GetCfgListAsync(stage);
+                var result = await _service.GetCfgListAsync(req.Stage);
                 return Ok(new { success = true, data = result });
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
+                return Ok(new { success = false, message = ex.Message });
             }
         }
 
-        [HttpPost("Save")]
-        public async Task<IActionResult> Save([FromBody] FviCfgSaveRequest req)
+        [HttpPost, Route("Save")]
+        public async Task<IHttpActionResult> Save([FromBody] FviCfgSaveRequest req)
         {
             try
             {
@@ -45,12 +53,12 @@ namespace MES.Controllers.API
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
+                return Ok(new { success = false, message = ex.Message });
             }
         }
 
-        [HttpPost("Delete")]
-        public async Task<IActionResult> Delete([FromBody] FviCfgDeleteRequest req)
+        [HttpPost, Route("Delete"), AuthorizeToken]
+        public async Task<IHttpActionResult> Delete([FromBody] FviCfgDeleteRequest req)
         {
             try
             {
@@ -63,7 +71,7 @@ namespace MES.Controllers.API
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
+                return Ok(new { success = false, message = ex.Message });
             }
         }
     }
