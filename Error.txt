@@ -1,4 +1,14 @@
-        [HttpPost, Route("List")]
+我有做了一些調整
+但當前端呼叫以下這段會出錯
+const response = await mesfetch("/api/FviAllCfg/List", req);
+
+會連結到 mes-util.js 內這段出錯 const response = await fetch(root + url, finalOptions);
+請協助查看
+
+const req 的 Stage 有帶出WS/FT等選擇的值
+
+//後端
+[HttpPost, Route("List")]
         public async Task<IHttpActionResult> GetList([FromBody] FviCfgSaveRequest req)
         {
             try
@@ -12,6 +22,7 @@
             }
         }
 
+//前端
                 async loadCfgList() {
                     if (!this.selectedStage) {
                         this.cfgList = [createNewRow()];
