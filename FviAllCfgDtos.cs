@@ -1,6 +1,7 @@
+using System;
 using System.Collections.Generic;
 
-namespace MES.Models.Dto.FviAllCfg
+namespace CAT.NET.DTOs
 {
     public class FviCfgItemDto
     {
