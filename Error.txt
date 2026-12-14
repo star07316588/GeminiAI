@@ -348,3 +348,128 @@ ExitHandler:
 
 
 把這兩處 Form 的異常釋放補齊後，就能大幅降低 24 小時長跑時記憶體緩慢爬升或 `Insufficient memory` 當機的機率。
+
+這次的修改方向大致正確，`Before frmLoadProgram.cmdOk_Click` 的 Log 位置正確，`Process_LotWafer` 也已移除 `mfrmMain` 的 `As New`。
+
+不過在 `Process_LotStart` 的 `ExitHandler` 有一個**會導致整個錯誤處理失效的嚴重 Bug**，另外還有兩處小細節需要調整，建議修正後再上線：
+
+---
+
+### 1. 嚴重問題：`On Error Resume Next` 放在 `GetErrInfo` 之前會吃掉所有執行期錯誤
+
+在 VB6 中，只要執行 `On Error Resume Next`，系統會**立刻把全域 `Err` 物件清空（`Err.Number` 歸零）**。
+目前 `Process_LotStart` 的 `ExitHandler` 把 `On Error Resume Next` 寫在最上方，導致後面呼叫 `Call GetErrInfo(...)` 時抓到的 `typErrInfo.lErrNumber` 永遠是 `0`：
+
+* 下方的 `ErrorHandler:`（`If typErrInfo.lErrNumber Then`）**永遠不會被執行**。
+* 萬一發生 DB 斷線或 COM 元件異常，程式會靜默跳出並回傳空字串，不會寫入 `HandleError` 也不會觸發 `RestartMain` 自動重啟。
+
+**修正方式**：務必遵照註解 `NOTE 1` 的規範，將 `GetErrInfo` 與 `LogProcOut` 放在 `ExitHandler` 的**第一行**，之後再開啟 `On Error Resume Next` 做物件清理：
+
+```vb
+ExitHandler:
+    ' NOTE 1:
+    ' MUST CALL GetErrInfo() here first before another action
+    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
+    Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
+
+    ' 清理 Form 與 COM 物件 (必須放在 GetErrInfo 之後，避免清空 Err)
+    On Error Resume Next
+    If Not mfrmLoadProgram Is Nothing Then
+        Unload mfrmLoadProgram
+        Set mfrmLoadProgram = Nothing
+    End If
+    If Not mfrmMain Is Nothing Then
+        Unload mfrmMain
+        Set mfrmMain = Nothing
+    End If
+    If Not ofrmLotStart Is Nothing Then
+        Unload ofrmLotStart
+        Set ofrmLotStart = Nothing
+    End If
+    Set oLot = Nothing
+    Set oEqp = Nothing
+    Set colRS = Nothing
+    Set colRaws = Nothing
+    Set colCurLotList = Nothing
+    Set colVirMap = Nothing
+    Set colVirtualList = Nothing
+    On Error GoTo 0
+
+    If sErrMsg <> "" Then
+        Process_LotStart = SetXMLTag("FLAG", "LotStart") & _
+                           SetXMLTag("PF", "F") & _
+                           SetXMLTag("LOTID", sLotID) & _
+                           SetXMLTag("FAILREASON", sErrMsg)
+        'Modified by Samson on 20241127 shorten log
+        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, sErrMsg, sSQL)
+        sErrMsg = "" ' 避免 SendToCPMonitor 若拋錯跳回 ExitHandler 時重複觸發
+    End If
+
+```
+
+---
+
+### 2. `Process_LotStart` 的 `mfrmMain` 仍保留了 `As New`
+
+目前只有 `Process_LotWafer` 拿掉了 `As New`，`Process_LotStart` 宣告區仍然是 `Dim mfrmMain As New frmCpSampling`。
+因為有 `As New`，當 `ExitHandler` 執行 `If Not mfrmMain Is Nothing Then` 時，VB6 反而會把 `mfrmMain` 重新實體化再 `Unload` 一次。請比照 `Process_LotWafer` 修改：
+
+```vb
+' 1. 宣告區移除 New：
+Dim mfrmMain As frmCpSampling
+
+```
+
+```vb
+' 2. 迴圈內使用前建立，用完卸載並設為 Nothing：
+Set mfrmMain = New frmCpSampling
+Load mfrmMain
+With mfrmMain
+    '... (原本程式不變) ...
+End With
+Unload mfrmMain
+Set mfrmMain = Nothing
+
+```
+
+---
+
+### 3. `Process_LotWafer` 的 `mfrmMain` 重複 `Unload` 與 `ExitHandler` 補齊
+
+* **重複 `Unload**`：在 `Process_LotWafer` 的迴圈裡，`With mfrmMain` 結束前已經寫了一次 `Unload mfrmMain`，`End With` 外面又寫了一次 `Unload mfrmMain`，建議保留外面那一行即可。
+
+
+* **補上異常卸載**：在 `Process_LotWafer` 的 `ExitHandler` 中（同樣放在 `GetErrInfo` 與 `LogProcOut` **之後**），補上 `Unload mfrmMain`，避免迴圈內 `.Init` 報錯時 Form 殘留記憶體：
+
+
+
+```vb
+ExitHandler:
+    If sErrMsg <> "" Then
+        Process_LotWafer = SetXMLTag("FLAG", "LotWafer") & _
+                           SetXMLTag("PF", "F") & _
+                           SetXMLTag("LOTID", sLotID) & _
+                           SetXMLTag("FAILREASON", sErrMsg)
+        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, sErrMsg, sSQL)
+    End If
+    
+    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
+    Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
+
+    On Error Resume Next
+    If Not ofrmLotStart Is Nothing Then
+        Unload ofrmLotStart
+        Set ofrmLotStart = Nothing
+    End If
+    If Not mfrmMain Is Nothing Then
+        Unload mfrmMain
+        Set mfrmMain = Nothing
+    End If
+    Set oLot = Nothing
+    Set oEqp = Nothing
+    Set colRS = Nothing
+    Set colCurLotList = Nothing
+    Set colVirtualList = Nothing
+    On Error GoTo 0
+
+```
