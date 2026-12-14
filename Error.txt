@@ -255,3 +255,96 @@ ErrorHandler:
         Call RestartMain
     End If
 End Sub
+
+### 1. 修改檢查結果
+
+這次的 Log 與異常處理修改**整體正確**，可以直接編譯測試；僅有 **1 個小遺漏**可以補上：
+
+* **`Process_LotStart` 少了呼叫 `frmLoadProgram` 之前的 Log**：你已加上 `After frmLoadProgram.cmdOk_Click` 的 Log，但前面還沒加 `Before`。如果程式真的卡死在 `frmLoadProgram.Init` 或 `cmdOk_Click` 裡面，沒有 `Before` Log 會比較難一眼確認是停在這一段。
+
+
+```vb
+' 加在 Set mfrmLoadProgram = New frmLoadProgram 之前
+Call modLogCtrl.LogTrace("[Process_LotStart] Before frmLoadProgram.cmdOk_Click: Lot=" & sSampleLotID & ", Eq=" & sEqID & ", PGM=" & sSamplePgName, moAppLog)
+
+```
+
+
+
+---
+
+### 2. 記憶體未釋放（未設 `Nothing`）導致當機的風險分析
+
+在 VB6 中，一般的區域變數（如 `colRS`、`oLot`、`oEqp`）在離開 `Function/Sub` 時，VB6 會自動遞減參考計數並釋放記憶體，**單純沒寫 `Set 區域變數 = Nothing` 通常不是造成記憶體爆滿的主因**。
+
+這支程式在 24 小時運行下，真正會導致 **Out of Memory / 記憶體與 GDI Handle 洩漏** 的高風險點在 **Form 物件的異常釋放** 與 **COM 物件殘留**：
+
+* **高風險 1：`mfrmLoadProgram` 發生錯誤時完全沒 `Unload**`：
+在 `Process_LotStart` 中，如果 `mfrmLoadProgram.Init` 或 `.cmdOk_Click` 拋出例外，程式會直接跳到 `ExitHandler`，但 `ExitHandler` 裡只有清理 `ofrmLotStart` 與 `mfrmMain`，**完全沒有 `Unload mfrmLoadProgram**`。這會讓隱藏的 `frmLoadProgram` 及其綁定的 `FwWIP`/`FwWF` 等控制項永久卡在記憶體中。
+
+
+* **高風險 2：`Dim mfrmMain As New frmCpSampling` 的 `As New` 陷阱**：
+`Process_LotWafer` 與 `Process_LotStart` 都使用了 `Dim mfrmMain As New frmCpSampling`。在迴圈內若 `.Init` 發生錯誤跳到 `ExitHandler`，`ExitHandler` 只做了 `Set mfrmMain = Nothing` 而沒有 `Unload mfrmMain`。在 VB6 中，已 `Load` 的 Form 若沒先 `Unload`，只設 `Nothing` 並不會把 Form 從系統的 `Forms` 集合中移除，記憶體與控制項會持續累積。
+
+
+* **中風險：FactoryWorks COM 物件（`FwLot`、`FwEquipment`、`FwAttributes`、`Collection`）**：
+這類外部 COM/OCX 物件若發生異常跳轉或跨 Form 傳遞，偶爾會有釋放延遲的問題。建議在主要流程（`Process_LotStart`、`Process_LotWafer`、`TrackIn`、`TrackIn_EqOnly`）的 `ExitHandler` 統一顯式設為 `Nothing`。
+
+---
+
+### 建議補強寫法（以 `Process_LotStart` 為例）
+
+1. **拿掉 `As New**`，改在迴圈內明確建立與銷毀 `mfrmMain`：
+```vb
+' 宣告區：移除 New
+Dim mfrmMain As frmCpSampling
+
+```
+
+
+```vb
+' 迴圈內使用前建立，用完立刻 Unload 並釋放
+Set mfrmMain = New frmCpSampling
+Load mfrmMain
+With mfrmMain
+    '... (原本程式不變) ...
+End With
+Unload mfrmMain
+Set mfrmMain = Nothing
+
+```
+
+
+2. **強化 `ExitHandler` 的清理邏輯**（確保任何錯誤跳轉都會安全 `Unload` 所有暫存 Form 並釋放 COM 物件）：
+```vb
+ExitHandler:
+    On Error Resume Next
+    If Not mfrmLoadProgram Is Nothing Then
+        Unload mfrmLoadProgram
+        Set mfrmLoadProgram = Nothing
+    End If
+    If Not mfrmMain Is Nothing Then
+        Unload mfrmMain
+        Set mfrmMain = Nothing
+    End If
+    If Not ofrmLotStart Is Nothing Then
+        Unload ofrmLotStart
+        Set ofrmLotStart = Nothing
+    End If
+    Set oLot = Nothing
+    Set oEqp = Nothing
+    Set colRS = Nothing
+    Set colRaws = Nothing
+    Set colCurLotList = Nothing
+    Set colVirMap = Nothing
+    Set colVirtualList = Nothing
+    On Error GoTo 0
+
+```
+
+
+*(註：`Process_LotWafer` 的 `mfrmMain` 建議也比照同樣方式移除 `As New`，並在 `ExitHandler` 加上 `Unload mfrmMain`)*。
+
+
+
+把這兩處 Form 的異常釋放補齊後，就能大幅降低 24 小時長跑時記憶體緩慢爬升或 `Insufficient memory` 當機的機率。
