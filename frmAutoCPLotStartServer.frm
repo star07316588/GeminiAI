@@ -1874,7 +1874,7 @@ Dim oEqp As FwEquipment
 Dim sEqID As String
 Dim sEqType2 As String
 
-Dim mfrmMain As New frmCpSampling
+Dim mfrmMain As frmCpSampling
 Dim sWaferID As String
 Dim sTECN As String
 Dim sTecnInfo As String
@@ -2089,6 +2089,8 @@ Dim sInputLotID         As String     'Add by Weilun on 20230425 for ReqNo.BE#20
     
     For lIndex = 1 To colCurLotList.Count 'Add by Weilun on 20210223 for Project.CP Merge Test
         sLotID = colCurLotList(lIndex)
+        'Modified by Samson on 20261214 for release memory
+        Set mfrmMain = New frmCpSampling
         Load mfrmMain
         With mfrmMain
            Set .CwMbxControl = moCwMbx
@@ -2106,6 +2108,8 @@ Dim sInputLotID         As String     'Add by Weilun on 20230425 for ReqNo.BE#20
                sWaferID = .UntestedWaferId
             Unload mfrmMain
         End With
+        Unload mfrmMain
+        Set mfrmMain = Nothing
         
         DoEvents '為了記憶體釋放的嘗試追加項, Add by Weilun on 20210531 for M5 Server 改善
         
@@ -3803,6 +3807,7 @@ Dim sInputLotID         As String
             
     '===========
     'LOADPROGRAM
+    Call modLogCtrl.LogTrace("[Process_LotStart] Before frmLoadProgram.cmdOk_Click: Lot=" & sSampleLotID & ", Eq=" & sEqID & ", PGM=" & sSamplePgName, moAppLog)
     Set mfrmLoadProgram = New frmLoadProgram
     Load mfrmLoadProgram
     With mfrmLoadProgram
@@ -4101,10 +4106,26 @@ Dim sInputLotID         As String
 
 ExitHandler:
     'Add by Weilun on 20210526 for M5 Server 改善<start>
+    On Error Resume Next
+    If Not mfrmLoadProgram Is Nothing Then
+        Unload mfrmLoadProgram
+        Set mfrmLoadProgram = Nothing
+    End If
+    If Not mfrmMain Is Nothing Then
+        Unload mfrmMain
+        Set mfrmMain = Nothing
+    End If
     If Not ofrmLotStart Is Nothing Then
         Unload ofrmLotStart
+        Set ofrmLotStart = Nothing
     End If
-    
+    Set oLot = Nothing
+    Set oEqp = Nothing
+    Set colRS = Nothing
+    Set colRaws = Nothing
+    Set colCurLotList = Nothing
+    Set colVirMap = Nothing
+    Set colVirtualList = Nothing
     Set ofrmLotStart = Nothing
     Set mfrmMain = Nothing
     'Add by Weilun on 20210526 for M5 Server 改善<end>
@@ -4123,6 +4144,7 @@ ExitHandler:
     Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
     Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
     ' <Your cleaning up codes goes here...>
+    On Error GoTo 0
 
 ErrorHandler:
     If typErrInfo.lErrNumber Then
