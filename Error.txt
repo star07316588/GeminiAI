@@ -8,9 +8,10 @@ Dim sProcID        As String
 Dim typErrInfo     As tErrInfo
 
 Dim sSendMsg       As String
-Dim sMailBox        As String
-Dim lErrCode        As Long
-Dim sErrorMsg       As String
+Dim sMailBox       As String
+Dim lErrCode       As Long
+Dim sErrorMsg      As String
+Dim sLogContent    As String
 
 '----
 ' Init
@@ -21,8 +22,13 @@ Dim sErrorMsg       As String
 '----
 ' Action
 '----
+    If Len(sMsg) > 1024 Then
+        sLogContent = "[sMsg > 1024, Log sSQL] " & sSQL
+    Else
+        sLogContent = sMsg
+    End If
 
-    Call LogTrace(DateTime.Now & ": [Send MBX_CP_MONITOR_EVENT] " & sMsg, moAppLog, , msMODULE_ID, sProcID)
+    Call LogTrace(DateTime.Now & ": [Send MBX_CP_MONITOR_EVENT] " & sLogContent, moAppLog, , msMODULE_ID, sProcID)
     
     sMsg = Left(SqlString(sMsg), 1024) '最終會寫入資料庫, 到tbl_cpetest_monitor_receive.monitoritemcontdesc (varchar2 1024)
     
