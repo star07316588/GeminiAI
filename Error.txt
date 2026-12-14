@@ -1,66 +1,61 @@
-我有做了一些調整
-但當前端呼叫以下這段會出錯
-const response = await mesfetch("/api/FviAllCfg/List", req);
+Private Sub SendToCPMonitor(ByVal sEventType As String, _
+                            ByVal sLotID As String, _
+                            ByVal sEqID As String, _
+                            ByVal sMsg As String, _
+                            Optional sSQL As String = "")
+On Error GoTo ExitHandler:
+Dim sProcID        As String
+Dim typErrInfo     As tErrInfo
 
-會連結到 mes-util.js 內這段出錯 const response = await fetch(root + url, finalOptions);
-請協助查看
+Dim sSendMsg       As String
+Dim sMailBox        As String
+Dim lErrCode        As Long
+Dim sErrorMsg       As String
 
-const req 的 Stage 有帶出WS/FT等選擇的值
+'----
+' Init
+'----
+    sProcID = "SendToCPMonitor"
+    Call LogProcIn(msMODULE_ID, sProcID, moAppLog)
+    
+'----
+' Action
+'----
 
-//後端
-[HttpPost, Route("List")]
-        public async Task<IHttpActionResult> GetList([FromBody] FviCfgSaveRequest req)
-        {
-            try
-            {
-                var result = await _service.GetCfgListAsync(req.Stage);
-                return Ok(new { success = true, data = result });
-            }
-            catch (Exception ex)
-            {
-                return Ok(new { success = false, message = ex.Message });
-            }
-        }
+    Call LogTrace(DateTime.Now & ": [Send MBX_CP_MONITOR_EVENT] " & sMsg, moAppLog, , msMODULE_ID, sProcID)
+    
+    sMsg = Left(SqlString(sMsg), 1024) '最終會寫入資料庫, 到tbl_cpetest_monitor_receive.monitoritemcontdesc (varchar2 1024)
+    
+    '送到轉帳: CP_ETEST_MonitorCore.CwMailbox1處理
+    sMailBox = "MBX_CP_MONITOR_EVENT"
+    sSendMsg = sEventType & "/" & _
+               sLotID & "/" & _
+               sEqID & "/" & _
+               "Msg::" & sMsg 'Msg::為識別標簽
+    Debug.Print sSendMsg
+    If Not moCwMbx.Send(sMailBox, sSendMsg) Then
+        Call moCwMbx.GetError(lErrCode, sErrorMsg)
+        Call RaiseError(lErrCode, sErrorMsg, sSQL)
+    End If
 
-//前端
-                async loadCfgList() {
-                    if (!this.selectedStage) {
-                        this.cfgList = [createNewRow()];
-                        this.setStatus('READY', '');
-                        return;
-                    }
 
-                    this.isLoading = true;
-                    document.body.style.cursor = 'wait';
-                    this.setStatus('QUERYING...', 'info');
+'----
+' Done
+'----
 
-                    const req = {
-                        Stage: this.selectedStage
-                    };
-
-                    try {
-                        const response = await mesfetch("/api/FviAllCfg/List", req);
-                        if (response.success || response.Success) {
-                            const data = response.data || response.Data || [];
-                            this.cfgList = data.map(item => ({
-                                isExisting: true,
-                                checked: false,
-                                confiName: item.ConfiName || item.confiName || '',
-                                confiDesc: item.ConfiDesc || item.confiDesc || '',
-                                createUser: item.CreateUser || item.createUser || '',
-                                createTime: item.CreateTime || item.createTime || ''
-                            }));
-                            this.setStatus(`LOADED ${this.cfgList.length} ROWS`, 'success');
-                        } else {
-                            VMessageBox.alert(response.message || response.Message || '查詢失敗');
-                            this.setStatus('QUERY FAILED', 'error');
-                        }
-                    } catch (error) {
-                        console.error('GetCfgList Error:', error);
-                        VMessageBox.alert('查詢發生錯誤', 'Error');
-                        this.setStatus('QUERY ERROR', 'error');
-                    } finally {
-                        this.isLoading = false;
-                        document.body.style.cursor = 'default';
-                    }
-                },
+ExitHandler:
+    ' NOTE 1:
+    ' MUST CALL GetErrInfo() here first before another action
+    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
+    Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
+    ' <Your cleaning up codes goes here...>
+ErrorHandler:
+    If typErrInfo.lErrNumber Then
+        typErrInfo.sUserText = "Fail to execute application, please call IT support!!" & vbCrLf & _
+                                "程式執行失敗, 請洽IT人員處理"
+        On Error GoTo ExitHandler:
+        'Modified by Samson on 20241127 shorten log
+        Call HandleError(False, typErrInfo, , moAppLog, False, sSQL)
+        Call RestartMain
+    End If
+End Sub
