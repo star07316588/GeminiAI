@@ -160,20 +160,19 @@ End Sub
 Private Sub cmdStart_Click()
 Dim sMsg As String
 
+    'Modified by Samson on 20261214 for LogTrace
     miSockets = 0
     tcpServer.Item(miSockets).LocalPort = txtPort
-    sMsg = "Listen to Port:" & tcpServer(miSockets).LocalPort
+    sMsg = "[ServerStart] Listen to Port:" & tcpServer(miSockets).LocalPort
     txtComment.Text = sMsg
+    Call LogTrace(sMsg, moAppLog)
     tcpServer.Item(miSockets).Listen
     DoEvents
     
     cmdStart.Enabled = False
     
-    'Add by Weilun on 20210526 for M5 server 改善 <start>
     Timer1.Interval = 60000 '60 sec
     Timer1.Enabled = True
-    'Add by Weilun on 20210526 for M5 server 改善 <end>
-    
 End Sub
 
 Private Sub Form_Load()
@@ -317,7 +316,10 @@ Private Sub tcpServer_Close(Index As Integer)
 On Error GoTo ErrorHandling
 Dim sMsg As String
     tcpServer(Index).Close
-    sMsg = "Connection Closed: " & tcpServer(Index).RemoteHostIP
+    ' 在 tcpServer_Close 中：
+    sMsg = "Connection Closed: " & tcpServer(Index).RemoteHostIP & _
+       " ,SocketIdx:" & Index & _
+       " ,UBound:" & tcpServer.UBound
     Call LogTrace(sMsg, moAppLog)
     txtComment = sMsg & vbNewLine & txtComment
     DoEvents
@@ -377,6 +379,11 @@ Dim iSockets As Integer
         Load tcpServer(iSockets)
         tcpServer.Item(iSockets).LocalPort = txtPort
         tcpServer.Item(iSockets).Accept requestID
+        'Modified by Samson on 20261214 for LogTrace
+        sMsg = "Connection from " & tcpServer(iSockets).RemoteHostIP & _
+       " ,Client ID:" & requestID & _
+       " ,SocketIdx:" & iSockets & _
+       " ,UBound:" & tcpServer.UBound
         txtComment = sMsg & vbNewLine & txtComment
         DoEvents
         Call LogTrace(sMsg, moAppLog)
@@ -397,61 +404,64 @@ ErrorHandling:
     End If
 'Add by Weilun on 20201222 for ReqNo.BE#202000478 <end>
 End Sub
-
+'Modified by Samson on 20261214 for LogTrace
 Private Sub tcpServer_DataArrival(Index As Integer, ByVal bytesTotal As Long)
-'On Error GoTo ErrorHandling
-On Error Resume Next
+On Error GoTo ErrorHandling
 Dim sData As String
 Dim sMsg As String
 Dim sRtnMsg As String
-
 Dim vMsg As Variant
-Dim lIdx As Long
-
 Dim sType As String
 Dim sLotID As String
 Dim sUserID As String
 Dim sUserPW As String
-
 Dim errMsg As String, errNum As Long
 Dim sErrMsg As String
 Dim sInitCheck As String
 Dim sEqID As String
 Dim sWaferID As String
+Dim bLoggedIn As Boolean
 
     If Len(txtComment.Text) > 60000 Then txtComment.Text = ""
+    bLoggedIn = False
     
     With tcpServer(Index)
         .GetData sData, vbString
-        sData = Replace(sData, vbNewLine, "") 'Add by Weilun on 20201230 for ReqNo.BE#202000478 fix
+        sData = Replace(sData, vbNewLine, "")
         vMsg = Split(sData, ",")
-        sType = vMsg(0)
+        
+        If UBound(vMsg) >= 0 Then sType = vMsg(0)
+        
         If UBound(vMsg) >= 3 Then
             sUserID = vMsg(1)
             sUserPW = vMsg(2)
             sLotID = vMsg(3)
-            sMsg = "Receive:" & sType & "," & sUserID & "," & sLotID & " from " & tcpServer(Index).RemoteHostIP & " "
+            sMsg = "Receive [Idx:" & Index & "]:" & sType & "," & sUserID & "," & sLotID & " from " & .RemoteHostIP
             txtComment = sMsg & vbNewLine & txtComment
             Call LogTrace(sMsg, moAppLog)
             
-            'Add by Rubio on 20250627 For #210818 修改 CP Auto Lotstart 自動重啟異常Alarm mail 機制
             msReceiveTime = GetCurrentTime(moAppLog, moProRawSql)
             Call InsertMesRunRuleHist(moAppLog, moProRawSql, msRuleName, "Auto", msReceiveTime, "SYS")
-            
         Else
             sErrMsg = "Format Error"
+            Call LogTrace("Receive [Idx:" & Index & "] Format Error! RawLen=" & Len(sData) & ", Type=" & sType & " from " & .RemoteHostIP, moAppLog)
             sRtnMsg = SetXMLTag("FLAG", sType) & _
                       SetXMLTag("PF", "F") & _
                       SetXMLTag("LOTID", "") & _
                       SetXMLTag("FAILREASON", sErrMsg)
-            GoTo Send 'Add By Weilun on 20201224 for ReqNo.BE#202000478
+            GoTo Send
         End If
         
+        ' 僅在 Login 區塊局部使用 Resume Next
+        On Error Resume Next
         Call moFwOPR.Login(Trim$(sUserID), Trim$(sUserPW))
-        If Err.Number <> 0 Then
-            errNum = Err.Number
-            errMsg = Err.Description
-            Err.Clear
+        errNum = Err.Number
+        errMsg = Err.Description
+        Err.Clear
+        On Error GoTo ErrorHandling
+        
+        If errNum <> 0 Then
+            Call LogTrace("Login Failed [Idx:" & Index & "]: User=" & sUserID & ", ErrNum=" & errNum & ", Desc=" & errMsg, moAppLog)
             If errNum = 4401 Then
                 sErrMsg = "您的密碼已過期, 請提需求重新申請權限." & vbNewLine & _
                             "Your password had expired, Pls issue the new request."
@@ -463,8 +473,10 @@ Dim sWaferID As String
                       SetXMLTag("LOTID", sLotID) & _
                       SetXMLTag("FAILREASON", sErrMsg)
         Else
+            bLoggedIn = True
             sInitCheck = InitCheck(sLotID)
             If Trim(sInitCheck) <> "" Then
+                Call LogTrace("InitCheck Failed [Lot:" & sLotID & "]: " & sInitCheck, moAppLog)
                 sRtnMsg = SetXMLTag("FLAG", sType) & _
                           SetXMLTag("PF", "F") & _
                           SetXMLTag("LOTID", sLotID) & _
@@ -477,37 +489,49 @@ Dim sWaferID As String
                         If UBound(vMsg) >= 5 Then
                             sEqID = vMsg(4)
                             sWaferID = vMsg(5)
+                            Call LogTrace("Start Process_LotStart: Lot=" & sLotID & ", Eq=" & sEqID & ", Wafer=" & sWaferID, moAppLog)
                             sRtnMsg = Process_LotStart(sLotID, sEqID, sWaferID)
                         Else
                             sErrMsg = "Format Error"
+                            Call LogTrace("LotStart Format Error [Lot:" & sLotID & "], UBound=" & UBound(vMsg), moAppLog)
                             sRtnMsg = SetXMLTag("FLAG", sType) & _
                                       SetXMLTag("PF", "F") & _
                                       SetXMLTag("LOTID", sLotID) & _
                                       SetXMLTag("FAILREASON", sErrMsg)
                         End If
                     Case Else
+                        Call LogTrace("Unknown sType [Idx:" & Index & "]: " & sType & ", Lot=" & sLotID, moAppLog)
                 End Select
             End If
         End If
-        Call moFwOPR.Logout
+        
+        If bLoggedIn Then
+            Call moFwOPR.Logout
+            bLoggedIn = False
+        End If
 
-Send:  'Add By Weilun on 20201224 for ReqNo.BE#202000478
+Send:
         sRtnMsg = SetXMLTag("HEADER", sRtnMsg)
-        .SendData sRtnMsg & vbNewLine 'vbNewLine, Add by Weilun on 20201230 for ReqNo.BE#202000478 fix
+        If .State = sckConnected Then
+            .SendData sRtnMsg & vbNewLine
+        Else
+            Call LogTrace("Send Skipped [Idx:" & Index & "]: Socket not connected (State=" & .State & ")", moAppLog)
+        End If
     End With
         
-    
-    sMsg = "Send:" & sRtnMsg & " to " & tcpServer(Index).RemoteHostIP
+    sMsg = "Send [Idx:" & Index & "]:" & sRtnMsg & " to " & tcpServer(Index).RemoteHostIP
     txtComment = sMsg & vbNewLine & txtComment
     Call LogTrace(sMsg, moAppLog)
-''Add by Weilun on 20201222 for ReqNo.BE#202000478 <start>
-'ErrorHandling:
-'    If Err.Number <> 0 Then
-'        sMsg = "Error:" & Err.Description
-'        txtComment = sMsg & vbNewLine & txtComment
-'        Call LogTrace(sMsg, moAppLog)
-'    End If
-''Add by Weilun on 20201222 for ReqNo.BE#202000478 <end>
+    Exit Sub
+
+ErrorHandling:
+    sMsg = "[tcpServer_DataArrival Error] Idx=" & Index & ", Lot=" & sLotID & ", Err=" & Err.Number & ", Desc=" & Err.Description
+    txtComment = sMsg & vbNewLine & txtComment
+    Call LogTrace(sMsg, moAppLog)
+    If bLoggedIn Then
+        On Error Resume Next
+        Call moFwOPR.Logout
+    End If
 End Sub
 
 Private Sub refreshClientList()
@@ -2672,10 +2696,10 @@ Dim sCat As String
             
             
             
-            sErunTicNO = .lblErunTicNo.Caption
+            sErunTicNO = .lblErunTicNO.Caption
             'Add by Weilun on 20201222 for ReqNo.BE#202000478 <start>
-            If .lblErunTicNo.Caption <> "" Then
-                sErunTicNO = sErunTicNO & "," & GetWebDocumentURL(CStr(.lblErunTicNo.Caption))
+            If .lblErunTicNO.Caption <> "" Then
+                sErunTicNO = sErunTicNO & "," & GetWebDocumentURL(CStr(.lblErunTicNO.Caption))
             End If
             'Add by Weilun on 20201222 for ReqNo.BE#202000478 <end>
     
@@ -3826,13 +3850,14 @@ Dim sInputLotID         As String
         .UserChecked = sWaferID
     
         Set .colVirMap = colVirMap 'Add by Weilun on 20210326 for Project.CP Merge Test
-    
+        'Modified by Samson 20261214 for LogTrace
         .Init
-       
         Call .cmdOk_Click
         sProbeVendor = .ProbeVendor
     End With
     Unload mfrmLoadProgram
+    Set mfrmLoadProgram = Nothing
+    Call modLogCtrl.LogTrace("[Process_LotStart] After frmLoadProgram.cmdOk_Click: ProbeVendor=" & sProbeVendor, moAppLog)
     '===========
     
     oEqp.Refresh
@@ -6544,19 +6569,25 @@ ErrorHandler:
 End Function
 
 'Add by Weilun on 20201222 for ReqNo.BE#202000478
+'Modified by Samson on 20261214 for LogTrace
 Private Sub tcpServer_Error(Index As Integer, ByVal Number As Integer, Description As String, ByVal sCode As Long, ByVal Source As String, ByVal HelpFile As String, ByVal HelpContext As Long, CancelDisplay As Boolean)
 On Error GoTo ErrorHandling
 Dim sMsg As String
     
     If Number <> 0 Then
-        sMsg = "Error:" & Description
+        sMsg = "[tcpServer_Error] Index=" & Index & ", Num=" & Number & ", Desc=" & Description
         txtComment = sMsg & vbNewLine & txtComment
+        Call LogTrace(sMsg, moAppLog)
         
         tcpServer(Index).Close
-        tcpServer.Item(Index).LocalPort = txtPort
-        tcpServer.Item(Index).Listen
-        sMsg = "Listen to Port:" & tcpServer(Index).LocalPort
-        txtComment = sMsg & vbNewLine & txtComment
+        ' 只有主監聽 Socket (Index = 0) 異常才需要重新 Listen
+        If Index = 0 Then
+            tcpServer.Item(Index).LocalPort = txtPort
+            tcpServer.Item(Index).Listen
+            sMsg = "[tcpServer_Error] Re-Listen to Port:" & tcpServer(Index).LocalPort
+            txtComment = sMsg & vbNewLine & txtComment
+            Call LogTrace(sMsg, moAppLog)
+        End If
         DoEvents
     End If
             
@@ -6564,11 +6595,10 @@ Dim sMsg As String
             
 ErrorHandling:
     If Err.Number <> 0 Then
-        sMsg = "Error:" & Err.Description
+        sMsg = "[tcpServer_Error Handler] Err=" & Err.Number & ", Desc=" & Err.Description
         txtComment = sMsg & vbNewLine & txtComment
         Call LogTrace(sMsg, moAppLog)
     End If
-
 End Sub
 
 '================================================================================
@@ -7518,43 +7548,34 @@ Private Sub Timer2_Timer()
     Timer2.Enabled = False
 End Sub
 
+'Modified by Samson 20261214 for LogTrace
 Private Sub Timer3_Timer()
 On Error GoTo ExitHandler:
-    Dim sProcID                     As String
-    Dim typErrInfo                  As tErrInfo
-    
-    Dim sSQL                        As String
-    Dim colRaws                     As Collection
-    Dim oRaws                       As Collection
-    '-----
-    ' Init
-    '-----
-    sProcID = "Timer3_Timer"
-    Call LogProcIn(msMODULE_ID, sProcID, moAppLog) '
+    Dim sProcID     As String
+    Dim typErrInfo  As tErrInfo
+    Dim sSQL        As String
+    Dim colRaws     As Collection
 
+    sProcID = "Timer3_Timer"
+    ' 移除 LogProcIn / LogProcOut，避免每 5 秒寫入大量雜訊 Log
 
     mlTimer = mlTimer + 1
 
-    If mlTimer Mod 5 = 0 Then      '5分鐘執行並歸0一次
+    ' 若 Interval = 5000 (5秒)，改為 Mod 60 才是真正的 5 分鐘執行一次
+    If mlTimer >= 60 Then
         sSQL = "SELECT * FROM TBL_MBX_INFO WHERE MBX_NO = 'MBX038'"
         Set colRaws = moProRawSql.QueryDatabase(sSQL) '檢查連線狀況
-'
         mlTimer = 0
     End If
+    Exit Sub
 
 ExitHandler:
     Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
-    Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
-    ' <Your cleaning up codes goes here...>
 ErrorHandler:
     If typErrInfo.lErrNumber Then
-     
-        Select Case typErrInfo.lErrNumber
-           Case Else
-                typErrInfo.sUserText = typErrInfo.sErrDescription
-        End Select
+        typErrInfo.sUserText = typErrInfo.sErrDescription
         On Error GoTo ExitHandler:
-        Call LogTrace(DateTime.Now & "MES Connection was lost, AutoReconnection Start", moAppLog)
+        Call LogTrace(DateTime.Now & " MES Connection was lost, AutoReconnection Start. Err=" & typErrInfo.sErrDescription, moAppLog)
         Call HandleError(False, typErrInfo, , moAppLog, False)
         Call RestartMain
     End If
@@ -7567,13 +7588,13 @@ End Sub
 'PCR(M)_New #193625 自動轉帳-建立自動重啟及自動重啟的Re-try機制- AutoCPLotStartServer
 '================================================================================
 Private Sub RestartMain()
-    
     'ADD by Rubio on 20241113 For AutoReconnection
+    'Modified by Samson on 20261214 for LogTrace
     If Val(msAutoConnection) = "1" Then
         Timer3.Enabled = False
+        ' 務必在 Form_Unload 清掉 moAppLog 之前寫入 Log
+        Call LogTrace(DateTime.Now & " [RestartMain] CP LotStart Server Error, triggering auto-restart.", moAppLog)
         Call Form_Unload(0) '清設定
-        Call LogTrace(DateTime.Now & "CP LotStart Server Host Server Error", moAppLog)
         Call cmdClose_Click
     End If
-    
 End Sub
