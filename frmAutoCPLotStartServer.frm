@@ -2106,7 +2106,6 @@ Dim sInputLotID         As String     'Add by Weilun on 20230425 for ReqNo.BE#20
                .LotID = sLotID
                .Init
                sWaferID = .UntestedWaferId
-            Unload mfrmMain
         End With
         Unload mfrmMain
         Set mfrmMain = Nothing
@@ -2199,29 +2198,33 @@ Dim sInputLotID         As String     'Add by Weilun on 20230425 for ReqNo.BE#20
 
 ExitHandler:
     'Add by Weilun on 20210526 for M5 Server 改善<start>
-    If Not ofrmLotStart Is Nothing Then
-        Unload ofrmLotStart
-    End If
-    
-    Set ofrmLotStart = Nothing
-    Set mfrmMain = Nothing
-    'Add by Weilun on 20210526 for M5 Server 改善<end>
-    
-    ' NOTE 1:
-    ' MUST CALL GetErrInfo() here first before another action
-    'Add by Weilun on 20210223 for Project.CP Merge Test <start>
+    'Modified by Samson on 20261214 on Release memory
     If sErrMsg <> "" Then
         Process_LotWafer = SetXMLTag("FLAG", "LotWafer") & _
                            SetXMLTag("PF", "F") & _
                            SetXMLTag("LOTID", sLotID) & _
                            SetXMLTag("FAILREASON", sErrMsg)
-        'Modified by Samson on 20241127 shorten log
-        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, sErrMsg, sSQL) 'Add by Weilun on 20211216 for Project.BE 工業 3.5 Phase 39 - CP AGV導入專案 - 建立 AGV 派工 & Status 監控系統
+        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, sErrMsg, sSQL)
     End If
-    'Add by Weilun on 20210223 for Project.CP Merge Test <end>
     
     Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
     Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
+
+    On Error Resume Next
+    If Not ofrmLotStart Is Nothing Then
+        Unload ofrmLotStart
+        Set ofrmLotStart = Nothing
+    End If
+    If Not mfrmMain Is Nothing Then
+        Unload mfrmMain
+        Set mfrmMain = Nothing
+    End If
+    Set oLot = Nothing
+    Set oEqp = Nothing
+    Set colRS = Nothing
+    Set colCurLotList = Nothing
+    Set colVirtualList = Nothing
+    On Error GoTo 0
     ' <Your cleaning up codes goes here...>
 ErrorHandler:
     If typErrInfo.lErrNumber Then
@@ -3151,7 +3154,7 @@ Dim sWaitTestPCs            As String '待抽測片數
 Dim sTestedWaferId          As String
 Dim sSystemChecked          As String 'Add by Weilun on 20201216 for ReqNo.BE#202000478
 
-Dim mfrmMain                As New frmCpSampling
+Dim mfrmMain                As frmCpSampling
 Dim colResult               As Collection
 Dim sGroupHistory           As String
 Dim sHoldComment_CH         As String
@@ -3561,6 +3564,7 @@ Dim sInputLotID         As String
             GoTo ExitHandler
         End If
         
+        Set mfrmMain = New frmCpSampling
         Load mfrmMain
         With mfrmMain
            Set .CwMbxControl = moCwMbx
@@ -3582,8 +3586,9 @@ Dim sInputLotID         As String
                sTestedWaferId = .TestedWaferId
                sUntestedWaferId = .UntestedWaferId 'Add by Weilun on 20201216 for ReqNo.BE#202000478
             
-            Unload mfrmMain
         End With
+        Unload mfrmMain
+        Set mfrmMain = Nothing
         
         DoEvents '為了記憶體釋放的嘗試追加項, Add by Weilun on 20210531 for M5 Server 改善
         
@@ -4105,7 +4110,12 @@ Dim sInputLotID         As String
 '----
 
 ExitHandler:
-    'Add by Weilun on 20210526 for M5 Server 改善<start>
+    ' NOTE 1:
+    ' MUST CALL GetErrInfo() here first before another action
+    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
+    Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
+
+    ' 清理 Form 與 COM 物件 (必須放在 GetErrInfo 之後，避免清空 Err)
     On Error Resume Next
     If Not mfrmLoadProgram Is Nothing Then
         Unload mfrmLoadProgram
@@ -4126,9 +4136,7 @@ ExitHandler:
     Set colCurLotList = Nothing
     Set colVirMap = Nothing
     Set colVirtualList = Nothing
-    Set ofrmLotStart = Nothing
-    Set mfrmMain = Nothing
-    'Add by Weilun on 20210526 for M5 Server 改善<end>
+    On Error GoTo 0
 
     If sErrMsg <> "" Then
         Process_LotStart = SetXMLTag("FLAG", "LotStart") & _
@@ -4136,15 +4144,9 @@ ExitHandler:
                            SetXMLTag("LOTID", sLotID) & _
                            SetXMLTag("FAILREASON", sErrMsg)
         'Modified by Samson on 20241127 shorten log
-        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, sErrMsg, sSQL) 'Add by Weilun on 20211216 for Project.BE 工業 3.5 Phase 39 - CP AGV導入專案 - 建立 AGV 派工 & Status 監控系統
+        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, sErrMsg, sSQL)
+        sErrMsg = "" ' 避免 SendToCPMonitor 若拋錯跳回 ExitHandler 時重複觸發
     End If
-
-    ' NOTE 1:
-    ' MUST CALL GetErrInfo() here first before another action
-    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
-    Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
-    ' <Your cleaning up codes goes here...>
-    On Error GoTo 0
 
 ErrorHandler:
     If typErrInfo.lErrNumber Then
