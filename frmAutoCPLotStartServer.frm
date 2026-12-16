@@ -3290,6 +3290,7 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
                   
     'Add by Weilun on 20230425 for ReqNo.BE#202300074, BE#202300067 <Start>
     
+'Add by Samson for fix error 5 LogTrace Line 100-230 20261216
 100 sTrackStep = "01_CheckMergeType_Input"
     sInputLotID = sLotID 'Java端會有的問題是, 處理上會以sLotId, 但是他們可能是用VLot掃進來的, 會出問題, 除非最後用VLot再丟回去
     Call CheckMergeType(moProRawSql, _
