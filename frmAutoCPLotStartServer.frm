@@ -315,6 +315,7 @@ ErrorHandler:
 End Function
 
 Private Sub tcpServer_Close(Index As Integer)
+If mbRestarting Then Exit Sub
 On Error GoTo ErrorHandling
 Dim sMsg As String
     tcpServer(Index).Close
@@ -345,6 +346,7 @@ ErrorHandling:
 End Sub
 
 Private Sub tcpServer_ConnectionRequest(Index As Integer, ByVal requestID As Long)
+If mbRestarting Then Exit Sub
 On Error GoTo ErrorHandling
 Dim sMsg As String
 Dim lIdx As Long
@@ -2231,6 +2233,7 @@ ExitHandler:
     
     Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
     Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
+    On Error GoTo -1
 
     On Error Resume Next
     If Not ofrmLotStart Is Nothing Then
@@ -3466,13 +3469,13 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
 
     '開始取得Lot資料
     For lIndex = 1 To colCurLotList.Count
+180     sTrackStep = "09_Loop_QueryLotAttr(" & lIndex & ")"
         sLotID = colCurLotList.Item(lIndex)
         Set oLot = FwuRetrieveLot(moFwWIP, sLotID, moAppLog)
         If oLot Is Nothing Then
             sErrMsg = "Lot:" & sLotID & " is not Exists!"
             GoTo ExitHandler
         End If
-180     sTrackStep = "09_Loop_QueryLotAttr(" & lIndex & ")"
         sIPN = oLot.CustomAttributes(gsLOT_CUSTOMATTR_IPN)
         
         
@@ -3508,8 +3511,8 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
             sFollowProd = colRS.Item(1).Item(gsCAT_TER_FOLLOW_PRODUCT)
         End If
         
-        If sFollowProd = "N" Then
 190     sTrackStep = "10_Loop_GetRecipe(" & sLotID & ")"
+        If sFollowProd = "N" Then
             Call GetErunRecipe(sErunTicNO, sStepID, sEqType2 _
                                , sCheckPGName, sCheckPGID, sCheckPgMode, sCheckTemperature _
                                , sCheckProbeCardType, sCheckWsDeviceFile, dProcTime, sProcUnit, sSpecialLotID, sAssignSubSystem)
@@ -3527,8 +3530,8 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
                                , sSpecifyEQ, sSpecifyEqIds, sStopTicNo, dProcTime, sProcUnit, sSiteDie)
         End If
         
-        If sMainVirtualLotID <> "" Then
 200     sTrackStep = "11_Loop_CheckLotRules(" & sLotID & ")"
+        If sMainVirtualLotID <> "" Then
             sSorterFlag = ""
             sSQL = " Select A." & gsCAT_TLI_SORTER_FLAG & " from " & gsCAT_TBL_LOT_INFO & " A " & _
                    " where A." & gsCAT_TLI_LOT_ID & "='" & sLotID & "' "
@@ -3636,6 +3639,7 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
         sAllLotFlag = "N" 'LoadProgram 加傳之Item-1.固定N
 '        sUntestedWaferId = sWaferID 'LoadProgram 加傳之Item-2.
 
+220     sTrackStep = "13_Loop_CheckUsagePMAndSampling(" & sLotID & ")"
         If sErunTicNO = "" Then '工程品含FollowProd皆不執行
             If sUntestedWaferId <> "" Then
                 vUntestWQty = Split(sUntestedWaferId, ",")
@@ -3644,7 +3648,6 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
                 iUnTestWQty = 0
             End If
             sRtnMsg = "Y"
-220         sTrackStep = "13_Loop_CheckUsagePMAndSampling(" & sLotID & ")"
             If CheckEqAccUsage(moProRawSql, moAppLog, oEqp, oLot, CStr(iUnTestWQty), sRtnMsg) = False Then
                 sErrMsg = sRtnMsg
                 GoTo ExitHandler
@@ -3751,6 +3754,7 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
     
     'Add by Weilun on 20210503 for Project.CP Merge Test fix
     '由於CP Merge Test而將Lot和EQ分開TrcakIn, 但是報表需要兩邊GroupHistory一致, 所以改在開始執行前先取得(前面Hold用的GroupHistory部份不干涉)
+240 sTrackStep = "15_GetTxnSeqAndWaferSort"
     sGroupHistory = msRuleName & "-" & GetTxnSeq(moProRawSql, moAppLog)
     
     'Mark by Weilun on 20210326 for Project.CP Merge Test <start>
@@ -3777,7 +3781,6 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
     'Mark by Weilun on 20210326 for Project.CP Merge Test <end>
 
     'Add by Weilun on 20180201 for ReqNo.BE#201800049_MES 更新 for 自動設定抽測刻號 <start>
-240 sTrackStep = "15_GetTxnSeqAndWaferSort"
     If sMainVirtualLotID <> "" Then
         sSystemChecked = ofrmLotStart.GetVirtualMappingCheck(ofrmLotStart.MAPPING_SYSTEM_COL)
     Else '原本的
@@ -5486,17 +5489,17 @@ Dim typErrInfo As tErrInfo
             
             If sCurTemperature <> sTemperature Then
                 sLength = Len(sCurTemperature)
-                sMsg = sMsg & "TEMP        " & sCurTemperature & Space(30 - sLength) & sTemperature & vbCrLf
+                sMsg = sMsg & "TEMP        " & sCurTemperature & Space(IIf(30 - sLength > 1, 30 - sLength, 1)) & sTemperature & vbCrLf 'Modified by Samson fix Error 5 20261216
             End If
             
             If sCurProbeCardType <> sProbecardType Or sCurProbeCardType = "" Then
                 sLength = Len(sCurProbeCardType)
-                sMsg = sMsg & "PCD         " & sCurProbeCardType & Space(30 - sLength) & sProbecardType & vbCrLf
+                sMsg = sMsg & "PCD         " & sCurProbeCardType & Space(IIf(30 - sLength > 1, 30 - sLength, 1)) & sProbecardType & vbCrLf 'Modified by Samson fix Error 5 20261216
             End If
             
             If sCurWsDeviceFile <> sWsDeviceFile Then
                 sLength = Len(sCurWsDeviceFile)
-                sMsg = sMsg & "DeviceFile  " & sCurWsDeviceFile & Space(30 - sLength) & sWsDeviceFile & vbCrLf
+                sMsg = sMsg & "DeviceFile  " & sCurWsDeviceFile & Space(IIf(30 - sLength > 1, 30 - sLength, 1)) & sWsDeviceFile & vbCrLf 'Modified by Samson fix Error 5 20261216
             End If
         End If
         
