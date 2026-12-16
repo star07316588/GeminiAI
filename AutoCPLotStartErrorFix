@@ -1,0 +1,262 @@
+這次彈出 `Run-time error '91'` 並導致無法自動重啟，**主因是前一版修改 `tcpServer_DataArrival` 時，踩到了 VB6「在 ErrorHandler 內部寫 `On Error Resume Next` 會無效」的語法陷阱**，加上 `RestartMain()` 清空全域物件後程式仍會回到 `tcpServer_DataArrival` 繼續執行 `moFwOPR.Logout` 所導致。這部分是我前一次給的 `ErrorHandling:` 寫法有疏漏，非常抱歉造成產線中斷。
+
+---
+
+### 一、完整異常鏈分析（對照 12/16 14:04 Log 與截圖）
+
+從 12/16 Log 與錯誤截圖可以還原當時的精確執行路徑：
+
+1. **14:04:20**：收到 `LotStart (5U908700)` 後進入 `Process_LotStart`，中途觸發既有的 **Error 5 (`Invalid procedure call or argument`)**。
+2. **14:04:23 ~ 14:04:24**：跳進 `Process_LotStart` 的 `ErrorHandler:`，依序執行 `SendToCPMonitor` → `HandleError` → **`Call RestartMain`**。
+3. **`RestartMain` 清空所有全域物件**：`RestartMain` 呼叫 `Form_Unload(0)` → `ResetFwControls()`，將 **`moFwOPR`、`moAppLog` 等物件全部設為 `Nothing**`，接著呼叫 `cmdClose_Click`（`Me.Hide`）把 `frmCPLotStartServer` 隱藏。
+4. **回到 `tcpServer_DataArrival` 觸發第一次 Error 91**：在 VB6 中，`Me.Hide` 不會中斷目前的 Call Stack，程式會從 `Process_LotStart` 返回 `tcpServer_DataArrival`，接著執行：
+```vb
+If bLoggedIn Then
+    Call moFwOPR.Logout   ' <-- moFwOPR 已在 RestartMain 被設為 Nothing，觸發 Error 91！
+    bLoggedIn = False
+End If
+
+```
+
+
+5. **`ErrorHandling:` 內觸發第二次（未捕捉的）Error 91**：程式跳到 `tcpServer_DataArrival` 的 `ErrorHandling:`，此時 `bLoggedIn` 仍是 `True`，執行到：
+```vb
+If bLoggedIn Then
+    On Error Resume Next  ' <-- VB6 陷阱！在作用中的錯誤處理常式內，這行會被忽略！
+    Call moFwOPR.Logout   ' <-- 再次對 Nothing 呼叫，變成「未處理例外」！
+End If
+
+```
+
+
+6. **彈窗卡死且無法重啟**：由於 `ErrorHandling:` 內發生未處理的 `Run-time error '91'`，VB6 強制跳出 `RuleTest` 錯誤視窗卡住主執行緒（此時 `frmCPLotStartServer` 已隱藏，所以畫面只看得到背後的 `Rule tester` 主視窗）；點掉 `OK` 後整個 EXE 會被 VB6 直接強制終止，根本來不及回到 `frmMain.cmdRun_Click` 執行 `Unload Me`（因此 Log 沒有 `CLOSED AND TERMINATED`）與 `Call Restart`，導致沒有自動重啟。
+
+
+
+---
+
+### 二、為什麼「改版前」不會跳視窗，且看起來像 `SendToCPMonitor` 觸發的？
+
+* **為什麼改版前能正常自動重啟**：改版前的 `tcpServer_DataArrival` 在最上方寫了 `On Error Resume Next`（把 `ErrorHandling:` 註解掉）。從 12/15 Log 可以看到，改版前在 `00:17:33` 和 `06:19:49` **其實也發生過一模一樣的 Error 5**，但因為舊版 `On Error Resume Next` 直接吞掉了 `moFwOPR.Logout` 的 Error 91，`tcpServer_DataArrival` 得以正常結束，順利回到 `frmMain.cmdRun_Click` 執行 `Unload Me` 與 `Call Restart`，6 秒內就自動重啟完成。
+
+
+* **為什麼看起來像「執行到 `SendToCPMonitor` 就掛」**：問題不是出在 `SendToCPMonitor` 本身（例如 12/15 `04:19:31`、`06:03:26`、`09:48:46`、`09:52:11` 因為 Recipe 不符走 `sErrMsg` 呼叫 `SendToCPMonitor` 時都很正常）。只有當程式遇到執行期錯誤（Error 5）進入 `ErrorHandler` 時，才會「先呼叫 `SendToCPMonitor`，緊接著呼叫 `RestartMain` 清空物件」，所以 Log 的最後幾行才會總是停在 `SendToCPMonitor` 與 `RestartMain`。
+
+
+
+---
+
+### 三、修正方式（改動 `frmAutoCPLotStartServer`）
+
+核心原則：**只要觸發了 `RestartMain`，就設定旗標 `mbRestarting = True`，讓 `tcpServer_DataArrival` 立刻 `Exit Sub` 把控制權還給 `frmMain` 去重啟；同時修正 `ErrorHandling:` 必須先用 `On Error GoTo -1` 解除錯誤狀態並檢查 `Is Nothing**`。
+
+#### 1. 在模組宣告區新增重啟旗標
+
+```vb
+Private mbRestarting As Boolean
+
+```
+
+#### 2. 在 `Init()` 初始化旗標，並在 `RestartMain()` 標記重啟狀態
+
+```vb
+' 在 Public Function Init() 的 Init 區段加上：
+mbRestarting = False
+
+```
+
+```vb
+Private Sub RestartMain()
+    'ADD by Rubio on 20241113 For AutoReconnection
+    'Modified by Samson on 20261216 fix Error 91 on auto-restart
+    If Val(msAutoConnection) = "1" Then
+        If mbRestarting Then Exit Sub ' 避免重複觸發
+        mbRestarting = True
+        Timer3.Enabled = False
+        ' 務必在 Form_Unload 清掉 moAppLog 之前寫入 Log
+        If Not moAppLog Is Nothing Then
+            Call LogTrace(DateTime.Now & " [RestartMain] CP LotStart Server Error, triggering auto-restart.", moAppLog)
+        End If
+        Call Form_Unload(0) '清設定
+        Call cmdClose_Click
+    End If
+End Sub
+
+```
+
+#### 3. 修正 `tcpServer_DataArrival`（偵測重啟旗標 + 防呆檢查 + `On Error GoTo -1`）
+
+```vb
+Private Sub tcpServer_DataArrival(Index As Integer, ByVal bytesTotal As Long)
+On Error GoTo ErrorHandling
+Dim sData As String
+Dim sMsg As String
+Dim sRtnMsg As String
+Dim vMsg As Variant
+Dim sType As String
+Dim sLotID As String
+Dim sUserID As String
+Dim sUserPW As String
+Dim errMsg As String, errNum As Long
+Dim sErrMsg As String
+Dim sInitCheck As String
+Dim sEqID As String
+Dim sWaferID As String
+Dim bLoggedIn As Boolean
+Dim lErrNum As Long
+Dim sErrDesc As String
+
+    ' 若已在重啟流程中，直接跳出
+    If mbRestarting Then Exit Sub
+
+    If Len(txtComment.Text) > 60000 Then txtComment.Text = ""
+    bLoggedIn = False
+    
+    With tcpServer(Index)
+        .GetData sData, vbString
+        sData = Replace(sData, vbNewLine, "")
+        vMsg = Split(sData, ",")
+        
+        If UBound(vMsg) >= 0 Then sType = vMsg(0)
+        
+        If UBound(vMsg) >= 3 Then
+            sUserID = vMsg(1)
+            sUserPW = vMsg(2)
+            sLotID = vMsg(3)
+            sMsg = "Receive [Idx:" & Index & "]:" & sType & "," & sUserID & "," & sLotID & " from " & .RemoteHostIP
+            txtComment = sMsg & vbNewLine & txtComment
+            Call LogTrace(sMsg, moAppLog)
+            
+            msReceiveTime = GetCurrentTime(moAppLog, moProRawSql)
+            Call InsertMesRunRuleHist(moAppLog, moProRawSql, msRuleName, "Auto", msReceiveTime, "SYS")
+        Else
+            sErrMsg = "Format Error"
+            Call LogTrace("Receive [Idx:" & Index & "] Format Error! RawLen=" & Len(sData) & ", Type=" & sType & " from " & .RemoteHostIP, moAppLog)
+            sRtnMsg = SetXMLTag("FLAG", sType) & _
+                      SetXMLTag("PF", "F") & _
+                      SetXMLTag("LOTID", "") & _
+                      SetXMLTag("FAILREASON", sErrMsg)
+            GoTo Send
+        End If
+        
+        ' 僅在 Login 區塊局部使用 Resume Next
+        On Error Resume Next
+        Call moFwOPR.Login(Trim$(sUserID), Trim$(sUserPW))
+        errNum = Err.Number
+        errMsg = Err.Description
+        Err.Clear
+        On Error GoTo ErrorHandling
+        
+        If errNum <> 0 Then
+            Call LogTrace("Login Failed [Idx:" & Index & "]: User=" & sUserID & ", ErrNum=" & errNum & ", Desc=" & errMsg, moAppLog)
+            If errNum = 4401 Then
+                sErrMsg = "您的密碼已過期, 請提需求重新申請權限." & vbNewLine & _
+                            "Your password had expired, Pls issue the new request."
+            Else
+                sErrMsg = errMsg
+            End If
+            sRtnMsg = SetXMLTag("FLAG", sType) & _
+                      SetXMLTag("PF", "F") & _
+                      SetXMLTag("LOTID", sLotID) & _
+                      SetXMLTag("FAILREASON", sErrMsg)
+        Else
+            bLoggedIn = True
+            sInitCheck = InitCheck(sLotID)
+            If mbRestarting Then Exit Sub ' InitCheck 若觸發 RestartMain，立刻結束讓 frmMain 重啟
+            
+            If Trim(sInitCheck) <> "" Then
+                Call LogTrace("InitCheck Failed [Lot:" & sLotID & "]: " & sInitCheck, moAppLog)
+                sRtnMsg = SetXMLTag("FLAG", sType) & _
+                          SetXMLTag("PF", "F") & _
+                          SetXMLTag("LOTID", sLotID) & _
+                          SetXMLTag("FAILREASON", sInitCheck)
+            Else
+                Select Case UCase(sType)
+                    Case UCase("LotWafer")
+                        sRtnMsg = Process_LotWafer(sLotID)
+                    Case UCase("LotStart")
+                        If UBound(vMsg) >= 5 Then
+                            sEqID = vMsg(4)
+                            sWaferID = vMsg(5)
+                            Call LogTrace("Start Process_LotStart: Lot=" & sLotID & ", Eq=" & sEqID & ", Wafer=" & sWaferID, moAppLog)
+                            sRtnMsg = Process_LotStart(sLotID, sEqID, sWaferID)
+                        Else
+                            sErrMsg = "Format Error"
+                            Call LogTrace("LotStart Format Error [Lot:" & sLotID & "], UBound=" & UBound(vMsg), moAppLog)
+                            sRtnMsg = SetXMLTag("FLAG", sType) & _
+                                      SetXMLTag("PF", "F") & _
+                                      SetXMLTag("LOTID", sLotID) & _
+                                      SetXMLTag("FAILREASON", sErrMsg)
+                        End If
+                    Case Else
+                        Call LogTrace("Unknown sType [Idx:" & Index & "]: " & sType & ", Lot=" & sLotID, moAppLog)
+                End Select
+            End If
+        End If
+        
+        ' 若子函式已觸發 RestartMain（物件已清空且 Form 已 Hide），立刻離開讓 frmMain 接手重啟
+        If mbRestarting Then Exit Sub
+        
+        If bLoggedIn Then
+            If Not moFwOPR Is Nothing Then
+                Call moFwOPR.Logout
+            End If
+            bLoggedIn = False
+        End If
+
+Send:
+        sRtnMsg = SetXMLTag("HEADER", sRtnMsg)
+        If .State = sckConnected Then
+            .SendData sRtnMsg & vbNewLine
+        Else
+            Call LogTrace("Send Skipped [Idx:" & Index & "]: Socket not connected (State=" & .State & ")", moAppLog)
+        End If
+    End With
+        
+    sMsg = "Send [Idx:" & Index & "]:" & sRtnMsg & " to " & tcpServer(Index).RemoteHostIP
+    txtComment = sMsg & vbNewLine & txtComment
+    Call LogTrace(sMsg, moAppLog)
+    Exit Sub
+
+ErrorHandling:
+    lErrNum = Err.Number
+    sErrDesc = Err.Description
+    ' 關鍵：VB6 必須先 On Error GoTo -1 清除作用中錯誤狀態，後續的 On Error Resume Next 才會生效
+    On Error GoTo -1
+    On Error Resume Next
+    
+    sMsg = "[tcpServer_DataArrival Error] Idx=" & Index & ", Lot=" & sLotID & ", Err=" & lErrNum & ", Desc=" & sErrDesc
+    txtComment = sMsg & vbNewLine & txtComment
+    If Not moAppLog Is Nothing Then
+        Call LogTrace(sMsg, moAppLog)
+    End If
+    If bLoggedIn And Not moFwOPR Is Nothing Then
+        Call moFwOPR.Logout
+        bLoggedIn = False
+    End If
+End Sub
+
+```
+
+#### 4. `Process_LotStart` 與 `Process_LotWafer` 的 `ErrorHandler:` 加一層防呆
+
+在 `ErrorHandler:` 呼叫完 `SendToCPMonitor` 後補上一行檢查，避免 `SendToCPMonitor` 內部萬一觸發 `RestartMain` 時，後續的 `UpdateMesRunRuleHist` 存取到已清空的 `moFwOPR`：
+
+```vb
+        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, typErrInfo.sErrDescription, sSQL)
+        If mbRestarting Then Exit Function
+
+```
+
+---
+
+### 四、關於大檔案截圖與既有 Error 5 的補充
+
+* **先前的超大 Log 檔（`AutoCPLotStartHugeSizeFile`）**：從截圖內容來看，是查詢 `TBL_PGM_LIST` 發生 `Transaction Failed` 時，FactoryWorks 把整包歷史 `pgname`/`source` 原始資料全部塞進錯誤訊息中，原本的 `SendToCPMonitor` 直接原封不動寫入 Log 導致檔案爆量。這次修改後的 `Len(sMsg) > 1024` 改記 `sSQL` 的機制是有效的，並不會造成 Error 91。
+
+
+* **一直存在的 Error 5 (`Invalid procedure call or argument`)**：從 12/15 舊版 Log (`00:17:33`、`06:19:49`) 與 12/16 新版 Log (`14:04:23`) 來看，這支程式每天仍會零星在 `Process_LotStart` 前半段（`TBL_PGM_LIST` 查詢之前）遇到 Error 5 並靠重啟恢復。上線上述 Error 91 修正恢復穩定後，若想一併根治這個 Error 5，可以在 `Process_LotStart` 的各檢核段落加上行號（VB6 的 `Erl` 就能印出精確出錯行號）來直接抓出兇手。
+
+
+
+這次修正完成後，建議測試時可在測試環境故意於 `Process_LotStart` 裡插入一行 `Err.Raise 5`，驗證程式不會彈出任何視窗，且能在幾秒內自動關閉並重啟新進程。
