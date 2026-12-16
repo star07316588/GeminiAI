@@ -1,0 +1,237 @@
+比對 12/15（`00:17:33`、`06:19:49`）與 12/16（`14:04:23`）的三次 Log，這支程式的 Error 5 都有高度一致的特徵：**發生在進入 `Process_LotStart` 後約 2～3 秒內、尚未印出 `New PGM =` 之前，且重啟後同一批號立刻重跑就會成功**。
+
+因為原本程式沒有 VB6 行號（`Erl` 永遠回傳 `0`），也沒有記錄執行到哪一個子段落，所以只看得出來死在 `Process_LotStart` 裡。以下設計一個「平常完全不增加 Log 檔案大小，只在出錯當下印出精準行號與現場快照」的監控機制。
+
+---
+
+### 一、監控設計：階段變數 + VB6 行號（`Erl`）+ 異常現場快照
+
+這個做法由三個部分組成：
+
+* **記憶體階段變數 (`sTrackStep`)**：在 `Process_LotStart` 各關鍵步驟前更新字串變數，平常不寫檔，零 I/O 負擔。
+* **關鍵里程碑行號（`100`、`110`...）**：VB6 只要在該行加上無冒號的數字行號，內建的 `Erl` 就會自動記錄最後經過的行號，並透過既有的 `GetErrInfo` 與診斷 Log 印出來。
+* **異常現場快照 (`[ErrorDiag]`)**：在 `ExitHandler` 抓完錯誤、**尚未清空物件之前**，把 `sTrackStep`、`Erl`、`Lot`、`Eq`、`colRS.Count` 與最後執行的 `sSQL` 一次印進 Log，直接鎖定兇手。
+
+---
+
+### 二、`Process_LotStart` 實作範例
+
+#### 1. 在 `Process_LotStart` 宣告區新增 3 個診斷變數
+
+```vb
+Dim sTrackStep As String
+Dim lErrLine   As Long
+Dim sDiag      As String
+
+```
+
+#### 2. 在 `Process_LotStart` 前半段（直到 `TBL_PGM_LIST` 之前）加上行號與階段標記
+
+*(VB6 行號**不加冒號**，直接寫在該行開頭即可讓 `Erl` 生效)*
+
+```vb
+    sProcID = "Process_LotStart"
+    Call LogProcIn(msMODULE_ID, sProcID, moAppLog)
+    sProbeVendor = ""
+
+100 sTrackStep = "01_CheckMergeType_Input"
+    sInputLotID = sLotID
+    Call CheckMergeType(moProRawSql, moAppLog, sLotID, bIsVirtualMerge, bIsCPSmallLot, sVirtualLotId)
+    If bIsVirtualMerge = True And sVirtualLotId <> "" And sVirtualLotId = sLotID Then
+        Set colVirtualList = modCPMerge.CPScanLotID(moProRawSql, moAppLog, sVirtualLotId)
+        sLotID = CStr(colVirtualList.Item(1).Item(gsCAT_TLI_LOT_ID))
+    End If
+
+110 sTrackStep = "02_RetrieveLotEqp"
+    Set oLot = FwuRetrieveLot(moFwWIP, sLotID, moAppLog)
+    Set oEqp = FwuRetrieveEqp(moFwMDL, sEqID)
+
+120 sTrackStep = "03_QueryEqIP"
+    sSQL = "select a." & gsCAT_TEIP_EQIP & ",a." & gsCAT_TEIP_PCIP & " from " & gsCAT_TBL_EQ_IP & " a where a." & gsCAT_TEIP_EQID & " = '" & sEqID & "' "
+    Set colRS = moProRawSql.QueryDatabase(sSQL)
+    If colRS.Count > 0 Then
+        sEqIP = colRS.Item(1).Item(gsCAT_TEIP_EQIP)
+        sPCIP = colRS.Item(1).Item(gsCAT_TEIP_PCIP)
+    End If
+
+130 sTrackStep = "04_GetEQUserInfo"
+    Call GetEQUserInfo(sLotID, sEqID, sEQUser, sEQPasswd)
+
+140 sTrackStep = "05_LoadFrmLotStartInfo"
+    Set ofrmLotStart = New frmLotStartInfo
+    Load ofrmLotStart
+    With ofrmLotStart
+        Set .MainTraceLog = moAppLog
+        Set .ProRawSqlControl = moProRawSql
+        .Init
+    End With
+
+150 sTrackStep = "06_FormatSortWaferID"
+    ' ...(原本檢查 sWaferID 與 SortWaferID 程式碼不變)...
+
+160 sTrackStep = "07_CheckMergeAndVirtual"
+    sEqType2 = oEqp.CustomAttributes(gsEQP_CUSTOMATTR_EQ_TYPE2)
+    ' ...(原本 CheckMergeType、虛擬併批檢查、PrepareVirtualMapping 不變)...
+
+170 sTrackStep = "08_VirRecipeExtraCheck"
+    If sMainVirtualLotID <> "" Then
+        ' ...(原本 VirRecipeExtraCheck 不變)...
+    End If
+
+    ' 開始取得Lot資料迴圈內，每段加上行號與批號：
+    For lIndex = 1 To colCurLotList.Count
+180     sTrackStep = "09_Loop_QueryLotAttr(" & lIndex & ")"
+        ' ...(FwuRetrieveLot、查詢 LOT_ATTRIBUTE/LOT_INFO 與 ERUN_REQ)...
+
+190     sTrackStep = "10_Loop_GetRecipe(" & sLotID & ")"
+        ' ...(GetErunRecipe / GetLotRecipe / GetProdSpecRecipe)...
+
+200     sTrackStep = "11_Loop_CheckLotRules(" & sLotID & ")"
+        ' ...(SorterFlag、Status、CheckIPNRelease、UnitTrace、LocID、CheckLotInfoSD、CheckStopTest、CheckLotRecipe)...
+
+210     sTrackStep = "12_Loop_FrmCpSampling(" & sLotID & ")"
+        ' ...(New frmCpSampling / Load / .Init / Unload)...
+
+220     sTrackStep = "13_Loop_CheckUsagePMAndSampling(" & sLotID & ")"
+        ' ...(CheckEqAccUsage、CheckPMDate、SORT 抽測 Hold 檢核)...
+
+230     sTrackStep = "14_Loop_WriteSpdTrackInInfo(" & sLotID & ")"
+        ' ...(With ofrmLotStart.spdTrackInInfo 寫入欄位)...
+    Next
+
+240 sTrackStep = "15_GetTxnSeqAndWaferSort"
+    sGroupHistory = msRuleName & "-" & GetTxnSeq(moProRawSql, moAppLog)
+    ' ...(sSystemChecked、SortWaferID、SetVirtualMappingCheck)...
+
+250 sTrackStep = "16_GetRecipeOrIPNInfo"
+    ' ...(GetRecipeInfo / GetIPNInfo / GetEqInfoForLoabProgram)...
+
+260 sTrackStep = "17_QueryPgmList"
+    sSQL = "Select a." & gsCAT_TPL_PG_NAME & " ,a." & gsCAT_TPL_SOURCE & " from " & gsCAT_TBL_PGM_LIST & " a " & _
+           " where a." & gsCAT_TPL_CURRENT_TESTER_ID & " = '" & sEqID & "' " & _
+           " order by a." & gsCAT_TPL_CREATE_TIME & " desc "
+    Set colRS = moProRawSql.QueryDatabase(sSQL)
+    ' ...(以下不變；若有需要，LoadProgram/TrackIn 也可續編 270~300)...
+
+```
+
+#### 3. 在 `ExitHandler` 印出完整錯誤現場（含 VB6 錯誤狀態安全重置）
+
+務必在 **`GetErrInfo` 之後、清空物件之前** 輸出診斷 Log，且先用 `On Error GoTo -1` 解除作用中的錯誤狀態，確保後續的 `On Error Resume Next` 有效：
+
+```vb
+ExitHandler:
+    ' 1. 第一時間保留行號與錯誤資訊
+    lErrLine = Erl
+    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, lErrLine)
+    Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
+
+    ' 2. 解除作用中的錯誤狀態，安全開啟 Resume Next
+    On Error GoTo -1
+    On Error Resume Next
+
+    ' 3. 僅在發生執行期錯誤時，於清空物件前輸出完整診斷快照
+    If typErrInfo.lErrNumber <> 0 Then
+        sDiag = "[Process_LotStart ErrorDiag] Err=" & typErrInfo.lErrNumber & _
+                " (" & typErrInfo.sErrDescription & ")" & _
+                " | Step=" & sTrackStep & _
+                " | Erl=" & lErrLine & _
+                " | Lot=" & sLotID & _
+                " | Eq=" & sEqID & _
+                " | Wafer=" & sWaferID & _
+                " | PGM=" & sCheckPGName
+        If Not colRS Is Nothing Then
+            sDiag = sDiag & " | colRS.Count=" & colRS.Count
+            If colRS.Count > 0 Then
+                ' 印出第 1 筆回傳有幾個欄位，方便判斷是否 ProRawSql 回覆錯位
+                sDiag = sDiag & " | Row1Cols=" & colRS.Item(1).Count
+            End If
+        Else
+            sDiag = sDiag & " | colRS=Nothing"
+        End If
+        If Len(sSQL) > 0 Then
+            sDiag = sDiag & " | LastSQL=" & Left$(sSQL, 500)
+        End If
+        If Not moAppLog Is Nothing Then
+            Call LogTrace(sDiag, moAppLog)
+        End If
+    End If
+
+    ' 4. 清理 Form 與 COM 物件
+    If Not mfrmLoadProgram Is Nothing Then
+        Unload mfrmLoadProgram
+        Set mfrmLoadProgram = Nothing
+    End If
+    If Not mfrmMain Is Nothing Then
+        Unload mfrmMain
+        Set mfrmMain = Nothing
+    End If
+    If Not ofrmLotStart Is Nothing Then
+        Unload ofrmLotStart
+        Set ofrmLotStart = Nothing
+    End If
+    Set oLot = Nothing
+    Set oEqp = Nothing
+    Set colRS = Nothing
+    Set colRaws = Nothing
+    Set colCurLotList = Nothing
+    Set colVirMap = Nothing
+    Set colVirtualList = Nothing
+    On Error GoTo 0
+
+    If sErrMsg <> "" Then
+        Process_LotStart = SetXMLTag("FLAG", "LotStart") & _
+                           SetXMLTag("PF", "F") & _
+                           SetXMLTag("LOTID", sLotID) & _
+                           SetXMLTag("FAILREASON", sErrMsg)
+        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, sErrMsg, sSQL)
+        sErrMsg = ""
+    End If
+
+ErrorHandler:
+    If typErrInfo.lErrNumber Then
+        Process_LotStart = SetXMLTag("FLAG", "LotStart") & _
+                           SetXMLTag("PF", "F") & _
+                           SetXMLTag("LOTID", sLotID) & _
+                           SetXMLTag("FAILREASON", typErrInfo.sErrDescription)
+        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, typErrInfo.sErrDescription, sSQL)
+        If mbRestarting Then Exit Function
+
+        Select Case typErrInfo.lErrNumber
+            Case glERR_INVALIDOBJECT
+            Case Else
+                typErrInfo.sUserText = "Fail to execute application, please call IT support!!" & vbCrLf & _
+                                        "程式執行失敗, 請洽IT人員處理"
+        End Select
+
+        On Error Resume Next
+        If Not moFwOPR Is Nothing And Not moProRawSql Is Nothing Then
+            Call UpdateMesRunRuleHist(moAppLog, _
+                                     moProRawSql, _
+                                     App.EXEName, _
+                                     "Auto", _
+                                     sRuleStartTime, _
+                                     moFwOPR.ActiveUser.UserName, _
+                                     GetSystemTime(moAppLog, moFwWIP, moFwWF, moCwMbx), _
+                                     "System Error")
+        End If
+        Call HandleError(False, typErrInfo, , moAppLog, False, sSQL)
+        Call RestartMain
+    End If
+
+```
+
+---
+
+### 三、目前最可疑的 3 個 Error 5 根因（日後看 `ErrorDiag` 可直接對照）
+
+1. **`ProRawSql` Mailbox 回覆錯位導致 `colRS.Item(1).Item("欄位名")` 找不到 Key（嫌疑最高）**：
+VB6 的 `Collection.Item("Key")` 只要找不到該欄位名稱，拋出的就是 **Error 5**。這支程式是透過 `CwMbx` 非同步收發 `ProRawSql` 查詢，如果某次查詢逾時或回覆延遲，下一筆查詢收到上一筆殘留的回傳資料，拿新 SQL 的欄位名去取舊結果的 `Collection`，就會立刻炸出 Error 5——這也能完美解釋為什麼**重啟清空 Mailbox 後，同一批號馬上重跑就正常**。上線後若在 `ErrorDiag` 看到 `Row1Cols` 與 `LastSQL` 的 SELECT 欄位數對不起來，就能直接坐實這個原因。
+2. **`frmCpSampling` / `frmLotStartInfo` 內部拋出 Error 5**：
+VB6 在隱藏視窗（未 `Show` 的 Form）裡若某個分支不小心呼叫到控制項的 `.SetFocus`，或是內部字串/陣列處理出錯，就會直接往外拋 Error 5。若 `ErrorDiag` 停在 `Step=05_LoadFrmLotStartInfo` 或 `Step=12_Loop_FrmCpSampling`，就能直接鎖定對應子視窗排查。
+3. **順手可一起修掉的未爆彈：`CheckLotRecipe` 的 `Space(30 - sLength)**`：
+在 `CheckLotRecipe` 裡組裝錯誤訊息時寫了 `Space(30 - sLength)`。一旦遇到超過 30 字元的 `WsDeviceFile` 或 `ProbeCardType`，`30 - sLength` 會變負數，`Space(-N)` 必然觸發 Error 5。建議順手把該函式內三處 `Space(30 - sLength)` 改為 `Space(IIf(30 - sLength > 1, 30 - sLength, 1))` 做防呆。
+
+
+
+這版加上去後，下次只要再出現一次 Error 5，Log 裡的 `[Process_LotStart ErrorDiag]` 就會直接把行號、步驟、SQL 和 `colRS` 狀態全部攤出來，屆時把那幾行 Log 貼上來就能直接根治。
