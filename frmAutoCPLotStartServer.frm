@@ -20,6 +20,7 @@ Private msLotId     As String
 Private msEqpId     As String
 Private msEngCostNo As String
 Private msAutoConnection  As String
+Private mbRestarting As Boolean 'Add by Samson for fix error 91 20261216
   
 
 Private miResult    As Integer
@@ -232,6 +233,7 @@ Dim oLot       As FwLot
 '----
     sProcID = "Init"
     Init = True
+    mbRestarting = False 'Add by Samson for fix error 91 20261216
     Call LogProcIn(msMODULE_ID, sProcID, moAppLog) '"Entering Function...", oLogCtrl, glLOG_PROC, msMODULE_ID, sProcID)
 
 '----
@@ -404,7 +406,7 @@ ErrorHandling:
     End If
 'Add by Weilun on 20201222 for ReqNo.BE#202000478 <end>
 End Sub
-'Modified by Samson on 20261214 for LogTrace
+'Modified by Samson for fix error 91 20261216
 Private Sub tcpServer_DataArrival(Index As Integer, ByVal bytesTotal As Long)
 On Error GoTo ErrorHandling
 Dim sData As String
@@ -421,6 +423,11 @@ Dim sInitCheck As String
 Dim sEqID As String
 Dim sWaferID As String
 Dim bLoggedIn As Boolean
+Dim lErrNum As Long
+Dim sErrDesc As String
+
+    ' 若已在重啟流程中，直接跳出
+    If mbRestarting Then Exit Sub
 
     If Len(txtComment.Text) > 60000 Then txtComment.Text = ""
     bLoggedIn = False
@@ -475,6 +482,8 @@ Dim bLoggedIn As Boolean
         Else
             bLoggedIn = True
             sInitCheck = InitCheck(sLotID)
+            If mbRestarting Then Exit Sub ' InitCheck 若觸發 RestartMain，立刻結束讓 frmMain 重啟
+            
             If Trim(sInitCheck) <> "" Then
                 Call LogTrace("InitCheck Failed [Lot:" & sLotID & "]: " & sInitCheck, moAppLog)
                 sRtnMsg = SetXMLTag("FLAG", sType) & _
@@ -505,8 +514,13 @@ Dim bLoggedIn As Boolean
             End If
         End If
         
+        ' 若子函式已觸發 RestartMain（物件已清空且 Form 已 Hide），立刻離開讓 frmMain 接手重啟
+        If mbRestarting Then Exit Sub
+        
         If bLoggedIn Then
-            Call moFwOPR.Logout
+            If Not moFwOPR Is Nothing Then
+                Call moFwOPR.Logout
+            End If
             bLoggedIn = False
         End If
 
@@ -525,12 +539,20 @@ Send:
     Exit Sub
 
 ErrorHandling:
-    sMsg = "[tcpServer_DataArrival Error] Idx=" & Index & ", Lot=" & sLotID & ", Err=" & Err.Number & ", Desc=" & Err.Description
+    lErrNum = Err.Number
+    sErrDesc = Err.Description
+    ' 關鍵：VB6 必須先 On Error GoTo -1 清除作用中錯誤狀態，後續的 On Error Resume Next 才會生效
+    On Error GoTo -1
+    On Error Resume Next
+    
+    sMsg = "[tcpServer_DataArrival Error] Idx=" & Index & ", Lot=" & sLotID & ", Err=" & lErrNum & ", Desc=" & sErrDesc
     txtComment = sMsg & vbNewLine & txtComment
-    Call LogTrace(sMsg, moAppLog)
-    If bLoggedIn Then
-        On Error Resume Next
+    If Not moAppLog Is Nothing Then
+        Call LogTrace(sMsg, moAppLog)
+    End If
+    If bLoggedIn And Not moFwOPR Is Nothing Then
         Call moFwOPR.Logout
+        bLoggedIn = False
     End If
 End Sub
 
@@ -2234,6 +2256,7 @@ ErrorHandler:
                            SetXMLTag("FAILREASON", typErrInfo.sErrDescription)
                            'Modified by Samson on 20241127 shorten log
                            Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, typErrInfo.sErrDescription, sSQL) 'Add by Weilun on 20211216 for Project.BE 工業 3.5 Phase 39 - CP AGV導入專案 - 建立 AGV 派工 & Status 監控系統
+                           If mbRestarting Then Exit Function
                                    
         ' NOTE 2:
         ' If you have custom handling of some Errors, please
@@ -3253,6 +3276,10 @@ Dim sActualEqpLotIPNs   As String
 Dim colVirtualList      As Collection 'Add by Weilun on 20230425 for ReqNo.BE#202300074, BE#202300067
 Dim sInputLotID         As String
 
+Dim sTrackStep As String
+Dim lErrLine   As Long
+Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
+
 '-----
 ' Init
 '----
@@ -3263,6 +3290,7 @@ Dim sInputLotID         As String
                   
     'Add by Weilun on 20230425 for ReqNo.BE#202300074, BE#202300067 <Start>
     
+100 sTrackStep = "01_CheckMergeType_Input"
     sInputLotID = sLotID 'Java端會有的問題是, 處理上會以sLotId, 但是他們可能是用VLot掃進來的, 會出問題, 除非最後用VLot再丟回去
     Call CheckMergeType(moProRawSql, _
                         moAppLog, _
@@ -3279,13 +3307,14 @@ Dim sInputLotID         As String
         sLotID = sLotID '輸入虛擬併批子批或一般批
     End If
     'Add by Weilun on 20230425 for ReqNo.BE#202300074, BE#202300067 <end>
-                  
+110 sTrackStep = "02_RetrieveLotEqp"
     Set oLot = FwuRetrieveLot(moFwWIP, sLotID, moAppLog)
                                     
 '''    sTimeStamp = oLot.TimeStamp
     
     Set oEqp = FwuRetrieveEqp(moFwMDL, sEqID)
 
+120 sTrackStep = "03_QueryEqIP"
     sSQL = "select a." & gsCAT_TEIP_EQIP & ",a." & gsCAT_TEIP_PCIP & " from " & gsCAT_TBL_EQ_IP & " a where a." & gsCAT_TEIP_EQID & " = '" & sEqID & "' "
     Set colRS = moProRawSql.QueryDatabase(sSQL)
     If colRS.Count > 0 Then
@@ -3293,8 +3322,10 @@ Dim sInputLotID         As String
         sPCIP = colRS.Item(1).Item(gsCAT_TEIP_PCIP)
     End If
 
+130 sTrackStep = "04_GetEQUserInfo"
     Call GetEQUserInfo(sLotID, sEqID, sEQUser, sEQPasswd)
     
+140 sTrackStep = "05_LoadFrmLotStartInfo"
     '準備AssignWaferID相關資料
     Set ofrmLotStart = New frmLotStartInfo
     Load ofrmLotStart
@@ -3308,6 +3339,7 @@ Dim sInputLotID         As String
 ' Condition Checking
 '----
 
+150 sTrackStep = "06_FormatSortWaferID"
     If sWaferID = "" Then
         sErrMsg = "請勾選Assigned Wafer Id."
         GoTo ExitHandler
@@ -3325,6 +3357,7 @@ Dim sInputLotID         As String
 '----
 ' Action
 '----
+160 sTrackStep = "07_CheckMergeAndVirtual"
     sEqType2 = oEqp.CustomAttributes(gsEQP_CUSTOMATTR_EQ_TYPE2)
 
     Call CheckMergeType(moProRawSql, _
@@ -3419,6 +3452,7 @@ Dim sInputLotID         As String
     End If
     
     'Add by Weilun on 20210406 for Project.CP Merge Test <start>
+170 sTrackStep = "08_VirRecipeExtraCheck"
     If sMainVirtualLotID <> "" Then
         'Recipe額外檢查, 由於與TrackIn的Spread共用, 記得清空
         ofrmLotStart.spdTrackInInfo.MaxRows = 0
@@ -3437,7 +3471,7 @@ Dim sInputLotID         As String
             sErrMsg = "Lot:" & sLotID & " is not Exists!"
             GoTo ExitHandler
         End If
-
+180     sTrackStep = "09_Loop_QueryLotAttr(" & lIndex & ")"
         sIPN = oLot.CustomAttributes(gsLOT_CUSTOMATTR_IPN)
         
         
@@ -3474,6 +3508,7 @@ Dim sInputLotID         As String
         End If
         
         If sFollowProd = "N" Then
+190     sTrackStep = "10_Loop_GetRecipe(" & sLotID & ")"
             Call GetErunRecipe(sErunTicNO, sStepID, sEqType2 _
                                , sCheckPGName, sCheckPGID, sCheckPgMode, sCheckTemperature _
                                , sCheckProbeCardType, sCheckWsDeviceFile, dProcTime, sProcUnit, sSpecialLotID, sAssignSubSystem)
@@ -3492,6 +3527,7 @@ Dim sInputLotID         As String
         End If
         
         If sMainVirtualLotID <> "" Then
+200     sTrackStep = "11_Loop_CheckLotRules(" & sLotID & ")"
             sSorterFlag = ""
             sSQL = " Select A." & gsCAT_TLI_SORTER_FLAG & " from " & gsCAT_TBL_LOT_INFO & " A " & _
                    " where A." & gsCAT_TLI_LOT_ID & "='" & sLotID & "' "
@@ -3563,7 +3599,7 @@ Dim sInputLotID         As String
             sErrMsg = sMsg
             GoTo ExitHandler
         End If
-        
+210     sTrackStep = "12_Loop_FrmCpSampling(" & sLotID & ")"
         Set mfrmMain = New frmCpSampling
         Load mfrmMain
         With mfrmMain
@@ -3607,6 +3643,7 @@ Dim sInputLotID         As String
                 iUnTestWQty = 0
             End If
             sRtnMsg = "Y"
+220         sTrackStep = "13_Loop_CheckUsagePMAndSampling(" & sLotID & ")"
             If CheckEqAccUsage(moProRawSql, moAppLog, oEqp, oLot, CStr(iUnTestWQty), sRtnMsg) = False Then
                 sErrMsg = sRtnMsg
                 GoTo ExitHandler
@@ -3661,6 +3698,7 @@ Dim sInputLotID         As String
         End If
         
         '儲存TrackIn會用到的資料
+230     sTrackStep = "14_Loop_WriteSpdTrackInInfo(" & sLotID & ")"
         With ofrmLotStart.spdTrackInInfo
             .MaxRows = .MaxRows + 1
             Call .SetText(miSPDTRACKININFO_LOT_ID, .MaxRows, sLotID)
@@ -3738,6 +3776,7 @@ Dim sInputLotID         As String
     'Mark by Weilun on 20210326 for Project.CP Merge Test <end>
 
     'Add by Weilun on 20180201 for ReqNo.BE#201800049_MES 更新 for 自動設定抽測刻號 <start>
+240 sTrackStep = "15_GetTxnSeqAndWaferSort"
     If sMainVirtualLotID <> "" Then
         sSystemChecked = ofrmLotStart.GetVirtualMappingCheck(ofrmLotStart.MAPPING_SYSTEM_COL)
     Else '原本的
@@ -3770,6 +3809,7 @@ Dim sInputLotID         As String
  
     sTestMode = Replace(UCase(sSampleStep), "ORT", "")
     
+250 sTrackStep = "16_GetRecipeOrIPNInfo"
     If sSampleFollowProd = "N" Then
         Call GetRecipeInfo(sSampleLotID, sSampleErunticno, sSampleIPN, sCheckSum, sPkgType, sSpeed, sCode, sProdGroup)
     Else
@@ -3780,7 +3820,8 @@ Dim sInputLotID         As String
         sErrMsg = "Call GetEqInfoForLoabProgram Fail!" '避免控訊息導致Sikuli無法運作, Add by Weilun on 20211221 for Project.BE 工業 3.5 Phase 39 - CP AGV導入專案 - 建立 AGV 派工 & Status 監控系統
         GoTo ExitHandler
     End If
-                    
+                            
+260 sTrackStep = "17_QueryPgmList"
     sSQL = "Select a." & gsCAT_TPL_PG_NAME & " ,a." & gsCAT_TPL_SOURCE & " from " & gsCAT_TBL_PGM_LIST & " a " & _
            " where a." & gsCAT_TPL_CURRENT_TESTER_ID & " = '" & sEqID & "' " & _
            " order by a." & gsCAT_TPL_CREATE_TIME & " desc "
@@ -4110,13 +4151,43 @@ Dim sInputLotID         As String
 '----
 
 ExitHandler:
-    ' NOTE 1:
-    ' MUST CALL GetErrInfo() here first before another action
-    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
+    ' 1. 第一時間保留行號與錯誤資訊
+    lErrLine = Erl
+    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, lErrLine)
     Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
 
-    ' 清理 Form 與 COM 物件 (必須放在 GetErrInfo 之後，避免清空 Err)
+    ' 2. 解除作用中的錯誤狀態，安全開啟 Resume Next
+    On Error GoTo -1
     On Error Resume Next
+
+    ' 3. 僅在發生執行期錯誤時，於清空物件前輸出完整診斷快照
+    If typErrInfo.lErrNumber <> 0 Then
+        sDiag = "[Process_LotStart ErrorDiag] Err=" & typErrInfo.lErrNumber & _
+                " (" & typErrInfo.sErrDescription & ")" & _
+                " | Step=" & sTrackStep & _
+                " | Erl=" & lErrLine & _
+                " | Lot=" & sLotID & _
+                " | Eq=" & sEqID & _
+                " | Wafer=" & sWaferID & _
+                " | PGM=" & sCheckPGName
+        If Not colRS Is Nothing Then
+            sDiag = sDiag & " | colRS.Count=" & colRS.Count
+            If colRS.Count > 0 Then
+                ' 印出第 1 筆回傳有幾個欄位，方便判斷是否 ProRawSql 回覆錯位
+                sDiag = sDiag & " | Row1Cols=" & colRS.Item(1).Count
+            End If
+        Else
+            sDiag = sDiag & " | colRS=Nothing"
+        End If
+        If Len(sSQL) > 0 Then
+            sDiag = sDiag & " | LastSQL=" & Left$(sSQL, 500)
+        End If
+        If Not moAppLog Is Nothing Then
+            Call LogTrace(sDiag, moAppLog)
+        End If
+    End If
+
+    ' 4. 清理 Form 與 COM 物件
     If Not mfrmLoadProgram Is Nothing Then
         Unload mfrmLoadProgram
         Set mfrmLoadProgram = Nothing
@@ -4143,9 +4214,8 @@ ExitHandler:
                            SetXMLTag("PF", "F") & _
                            SetXMLTag("LOTID", sLotID) & _
                            SetXMLTag("FAILREASON", sErrMsg)
-        'Modified by Samson on 20241127 shorten log
         Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, sErrMsg, sSQL)
-        sErrMsg = "" ' 避免 SendToCPMonitor 若拋錯跳回 ExitHandler 時重複觸發
+        sErrMsg = ""
     End If
 
 ErrorHandler:
@@ -4154,39 +4224,32 @@ ErrorHandler:
                            SetXMLTag("PF", "F") & _
                            SetXMLTag("LOTID", sLotID) & _
                            SetXMLTag("FAILREASON", typErrInfo.sErrDescription)
-        'Modified by Samson on 20241127 shorten log
-        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, typErrInfo.sErrDescription, sSQL) 'Add by Weilun on 20211216 for Project.BE 工業 3.5 Phase 39 - CP AGV導入專案 - 建立 AGV 派工 & Status 監控系統
-    
-        ' NOTE 2:
-        ' If you have custom handling of some Errors, please
-        ' UN-REMARED the following Select Case block!
-        ' Also, modify if neccessarily!!!
-        '---- Start of Select Case Block ----
+        Call SendToCPMonitor(gsEVENT_TYPE_AGV_LS_ERROR, sLotID, sEqID, typErrInfo.sErrDescription, sSQL)
+        If mbRestarting Then Exit Function
+
         Select Case typErrInfo.lErrNumber
             Case glERR_INVALIDOBJECT
-                ' Retry code goes here...
             Case Else
                 typErrInfo.sUserText = "Fail to execute application, please call IT support!!" & vbCrLf & _
                                         "程式執行失敗, 請洽IT人員處理"
-            End Select
-        '---- Start of Select Case Block ----
-        On Error GoTo ExitHandler:
-        'Add by Weilun on 20180205 for ReqNo.BE#201800049_MES 更新 for 自動設定抽測刻號 <start>
-        '寫入Rule失敗記錄(sComments = "System Error")
-        Call UpdateMesRunRuleHist(moAppLog, _
-                                 moProRawSql, _
-                                 App.EXEName, _
-                                 "Auto", _
-                                 sRuleStartTime, _
-                                 moFwOPR.ActiveUser.UserName, _
-                                 GetSystemTime(moAppLog, moFwWIP, moFwWF, moCwMbx), _
-                                 "System Error")
+        End Select
+
+        On Error Resume Next
+        If Not moFwOPR Is Nothing And Not moProRawSql Is Nothing Then
+            Call UpdateMesRunRuleHist(moAppLog, _
+                                     moProRawSql, _
+                                     App.EXEName, _
+                                     "Auto", _
+                                     sRuleStartTime, _
+                                     moFwOPR.ActiveUser.UserName, _
+                                     GetSystemTime(moAppLog, moFwWIP, moFwWF, moCwMbx), _
+                                     "System Error")
+        End If
         Call HandleError(False, typErrInfo, , moAppLog, False, sSQL)
         Call RestartMain
     End If
 
 End Function
-
 'Mark By Weilun on 20210223 for Project.CP Merge Test
 ''================================================================================
 '' Sub: Process_LotStart()
@@ -7613,11 +7676,15 @@ End Sub
 '================================================================================
 Private Sub RestartMain()
     'ADD by Rubio on 20241113 For AutoReconnection
-    'Modified by Samson on 20261214 for LogTrace
+    'Modified by Samson on 20261216 fix Error 91 on auto-restart
     If Val(msAutoConnection) = "1" Then
+        If mbRestarting Then Exit Sub ' 避免重複觸發
+        mbRestarting = True
         Timer3.Enabled = False
         ' 務必在 Form_Unload 清掉 moAppLog 之前寫入 Log
-        Call LogTrace(DateTime.Now & " [RestartMain] CP LotStart Server Error, triggering auto-restart.", moAppLog)
+        If Not moAppLog Is Nothing Then
+            Call LogTrace(DateTime.Now & " [RestartMain] CP LotStart Server Error, triggering auto-restart.", moAppLog)
+        End If
         Call Form_Unload(0) '清設定
         Call cmdClose_Click
     End If
