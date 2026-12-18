@@ -109,7 +109,7 @@ namespace CAT.Net.Repository.CustomTable
             var sql = @"
                 SELECT COUNT(1)
                 FROM TBL_IPN_MASTER
-                WHERE DELETE_FLAG = 'N'
+                WHERE DELETEFLAG = 'N'
                   AND IPN LIKE :IpnPattern";
 
             return await _dbConnection.ExecuteScalarAsync<int>(sql, new { IpnPattern = ipnPattern });
@@ -121,7 +121,7 @@ namespace CAT.Net.Repository.CustomTable
             var sql = @"
                 SELECT *
                 FROM TBL_IPN_MASTER
-                WHERE DELETE_FLAG = 'N'
+                WHERE DELETEFLAG = 'N'
                   AND IPN LIKE :IpnPattern";
 
             var rows = await _dbConnection.QueryAsync(sql, new { IpnPattern = ipnPattern });
@@ -134,7 +134,7 @@ namespace CAT.Net.Repository.CustomTable
             var sql = @"
                 SELECT *
                 FROM TBL_IPN_MASTER
-                WHERE DELETE_FLAG = 'N'
+                WHERE DELETEFLAG = 'N'
                   AND IPN = :Ipn";
 
             var row = await _dbConnection.QueryFirstOrDefaultAsync(sql, new { Ipn = ipn });
@@ -148,9 +148,9 @@ namespace CAT.Net.Repository.CustomTable
             var sql = new StringBuilder(@"
                 SELECT PARAMETER_SETUP_TABLE        AS ParameterSetupTable,
                        PARAMETER_SETUP_COL_1_NAME   AS Col1Name,
-                       PARAMETER_SETUP_COL_1_VALUE  AS Col1Value,
+                       PARAMETER_SETUP_COL_1_VAULE  AS Col1Value,
                        PARAMETER_SETUP_COL_2_NAME   AS Col2Name,
-                       PARAMETER_SETUP_COL_2_VALUE  AS Col2Value,
+                       PARAMETER_SETUP_COL_2_VAULE  AS Col2Value,
                        MAPPING_TABLE                AS MappingTable,
                        MAPPING_COLUMN               AS MappingColumn,
                        COMPARE_CRITERIA             AS CompareCriteria
