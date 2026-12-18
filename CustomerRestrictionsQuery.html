@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>IPN/客戶生產限制等條件查詢功能</title>
+
+    <link href="../css/mdi/materialdesignicons.min.css" rel="stylesheet">
+    <link href="../css/vuetify/vuetify.min.css" rel="stylesheet">
+    <link href="../css/site.css" rel="stylesheet">
+
+    <style>
+        .form-panel {
+            background: #fff;
+            border: 1px solid #d0d7de;
+            border-radius: 4px;
+            padding: 10px;
+            margin-bottom: 10px;
+        }
+
+        .form-title {
+            font-size: 14px;
+            font-weight: bold;
+            color: #1565C0;
+            margin-bottom: 8px;
+            padding-bottom: 4px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .grid-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+
+            .grid-table th,
+            .grid-table td {
+                border: 1px solid #ccc;
+                padding: 4px 6px;
+                text-align: center;
+                vertical-align: middle;
+            }
+
+            .grid-table thead th {
+                background-color: #f0f3f7;
+                position: sticky;
+                top: 0;
+                z-index: 1;
+                font-weight: 600;
+                white-space: nowrap;
+            }
+
+            .grid-table input[type="text"],
+            .grid-table select {
+                width: 100%;
+                box-sizing: border-box;
+                border: 1px solid #ccc;
+                border-radius: 2px;
+                padding: 3px 6px;
+                font-size: 13px;
+                background-color: #fff;
+            }
+
+                .grid-table input[type="text"]:focus,
+                .grid-table select:focus {
+                    outline: none;
+                    border-color: #1976d2;
+                    background-color: #f5faff;
+                }
+
+        .result-table td {
+            text-align: left;
+            white-space: nowrap;
+        }
+
+        .result-table td.text-center {
+            text-align: center;
+        }
+
+        .btn-grid {
+            border: none;
+            border-radius: 3px;
+            padding: 2px 10px;
+            font-size: 12px;
+            cursor: pointer;
+            color: #fff;
+        }
+
+        .btn-grid-edit {
+            background-color: #ef6c00;
+        }
+
+            .btn-grid-edit:hover {
+                background-color: #e65100;
+            }
+
+        .btn-grid-query {
+            background-color: #1976d2;
+        }
+
+            .btn-grid-query:hover {
+                background-color: #1565c0;
+            }
+
+        .btn-dialog-close {
+            background-color: #546e7a !important;
+            color: #ffffff !important;
+            padding: 0 16px !important;
+        }
+
+            .btn-dialog-close:hover {
+                background-color: #37474f !important;
+            }
+    </style>
+</head>
+<body>
+    <div id="app" data-app>
+        <div class="page-layout">
+            <mes-toolbar title="IPN/客戶生產限制等條件查詢功能 (CustomerRestrictionsQuery)"></mes-toolbar>
+
+            <div class="page-body">
+                <!-- 上半部：多列篩選條件 (對應 spdCriteria) -->
+                <div class="form-panel">
+                    <div class="form-title"><i class="mdi mdi-filter-outline"></i> 篩選條件</div>
+                    <div style="overflow-x: auto; max-height: 170px; overflow-y: auto;">
+                        <table class="grid-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 45px;">No.</th>
+                                    <th style="width: 240px;">IPN</th>
+                                    <th>客戶生產限制說明</th>
+                                    <th style="width: 220px;">設定來源</th>
+                                    <th style="width: 40px;"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="(row, index) in criteriaList" :key="index">
+                                    <td>{{ index + 1 }}</td>
+                                    <td>
+                                        <input type="text"
+                                               ref="ipnInputs"
+                                               v-model="row.ipn"
+                                               placeholder="支援 * 萬用字元"
+                                               @keyup.enter="doQuery"
+                                               @keydown.down.prevent="handleDown(index)"
+                                               @keydown.up.prevent="handleUp(index)">
+                                    </td>
+                                    <td>
+                                        <select v-model="row.restrictionsDesc">
+                                            <option value=""></option>
+                                            <option value="ALL">ALL</option>
+                                            <option v-for="item in initData.restrictionsDescs" :key="item" :value="item">{{ item }}</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <select v-model="row.setupResource">
+                                            <option value=""></option>
+                                            <option value="ALL">ALL</option>
+                                            <option v-for="item in initData.setupResources" :key="item" :value="item">{{ item }}</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <button type="button"
+                                                @click="removeCriteriaRow(index)"
+                                                title="刪除此條件列"
+                                                style="border: none; background: transparent; cursor: pointer; color: #d32f2f; font-weight: bold;">
+                                            ✖
+                                        </button>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td colspan="5" style="text-align: left; padding: 4px;">
+                                        <button type="button"
+                                                @click="addCriteriaRow"
+                                                style="border: 1px dashed #ccc; background: #f9f9f9; padding: 3px 12px; cursor: pointer; color: #1565C0; font-size: 13px; width: 100%;">
+                                            ➕ 點擊或按 [ ↓ ] 向下新增一列篩選條件
+                                        </button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 操作按鈕列 -->
+                <mes-action-bar :buttons="actionButtons"
+                                :auto-add-close="true"
+                                @action="onAction"></mes-action-bar>
+
+                <!-- 下半部：查詢結果 (對應 spdList) -->
+                <div class="form-panel">
+                    <div class="form-title">
+                        <i class="mdi mdi-table"></i> 查詢結果
+                        <span style="float: right; font-weight: normal; font-size: 12px; color: #555;">
+                            TOTAL: {{ resultList.length }}
+                        </span>
+                    </div>
+                    <div style="overflow: auto; max-height: calc(100vh - 420px);">
+                        <table class="grid-table result-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 45px;">No.</th>
+                                    <th>IPN</th>
+                                    <th>客戶生產限制說明</th>
+                                    <th style="width: 110px;">有客戶生產限制</th>
+                                    <th>設定來源</th>
+                                    <th>參數維護位置</th>
+                                    <th>參數設定表格</th>
+                                    <th>限制生產流程</th>
+                                    <th>Owner</th>
+                                    <th style="width: 70px;">修改</th>
+                                    <th style="width: 70px;">查詢</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="resultList.length === 0">
+                                    <td colspan="11" class="text-center" style="padding: 20px; color: #888;">尚無查詢資料</td>
+                                </tr>
+                                <tr v-for="(item, idx) in resultList" :key="idx">
+                                    <td class="text-center">{{ idx + 1 }}</td>
+                                    <td>{{ item.IPN }}</td>
+                                    <td>{{ item.RestrictionsDesc }}</td>
+                                    <td class="text-center" :style="{ color: item.CustomLimit === 'Y' ? '#d32f2f' : '#333', fontWeight: item.CustomLimit === 'Y' ? 'bold' : 'normal' }">
+                                        {{ item.CustomLimit }}
+                                    </td>
+                                    <td>{{ item.SetupResource }}</td>
+                                    <td>{{ item.MaintainLocation }}</td>
+                                    <td>{{ item.ParameterSetupTable }}</td>
+                                    <td>{{ item.RestrictionsProcess }}</td>
+                                    <td>{{ item.Owner }}</td>
+                                    <td class="text-center">
+                                        <button v-if="item.CanEdit" type="button" class="btn-grid btn-grid-edit" @click="doEditTable(item)">修改</button>
+                                    </td>
+                                    <td class="text-center">
+                                        <button v-if="item.CanQuery" type="button" class="btn-grid btn-grid-query" @click="openDetailModal(item)">查詢</button>
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+
+            <mes-statusbar :msg="statusMsg" :msg-type="statusMsgType"></mes-statusbar>
+        </div>
+
+        <!-- 子視窗：參數設定表格明細 (對應原 VB6 frmConfirmList，點擊外部可關閉) -->
+        <v-dialog v-model="detailDialog" max-width="950px">
+            <v-card>
+                <v-card-title class="py-2 px-4 primary white--text" style="font-size: 16px;">
+                    <span>參數設定明細 - {{ detailSourceTable }}</span>
+                    <v-spacer></v-spacer>
+                    <v-btn icon dark small @click="detailDialog = false">
+                        <v-icon>mdi-close</v-icon>
+                    </v-btn>
+                </v-card-title>
+
+                <v-card-text class="pa-4">
+                    <div class="mb-2" style="font-size: 13px; color: #555;">
+                        <strong>IPN:</strong> {{ detailTarget.ipn }}
+                        <span class="mx-2">|</span>
+                        <strong>限制說明:</strong> {{ detailTarget.desc }}
+                        <span class="mx-2">|</span>
+                        <strong>筆數:</strong> {{ detailRows.length }}
+                    </div>
+
+                    <div style="overflow: auto; max-height: 450px; border: 1px solid #d0d7de;">
+                        <table class="grid-table result-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 45px;">#</th>
+                                    <th v-for="col in detailColumns" :key="col">{{ col }}</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="detailLoading">
+                                    <td :colspan="detailColumns.length + 1" class="text-center" style="padding: 20px;">載入中...</td>
+                                </tr>
+                                <tr v-else-if="detailRows.length === 0">
+                                    <td :colspan="detailColumns.length + 1" class="text-center" style="padding: 20px; color: #888;">查無明細資料</td>
+                                </tr>
+                                <tr v-for="(r, rIdx) in detailRows" :key="rIdx">
+                                    <td class="text-center">{{ rIdx + 1 }}</td>
+                                    <td v-for="col in detailColumns" :key="col">{{ r[col] }}</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </v-card-text>
+
+                <v-card-actions class="px-4 pb-3 pt-0">
+                    <v-spacer></v-spacer>
+                    <v-btn class="btn-dialog-close" small depressed @click="detailDialog = false">Close</v-btn>
+                </v-card-actions>
+            </v-card>
+        </v-dialog>
+    </div>
+
+    <script src="../../Scripts/vue.min.js"></script>
+    <script src="../../Scripts/vuetify.min.js"></script>
+    <script src="../../Scripts/mes-util.js?v=260522"></script>
+    <script src="../../Scripts/mes-action-bar.js"></script>
+
+    <script>
+        Vue.use(VMessageBox);
+
+        function createCriteriaRow() {
+            return {
+                ipn: '',
+                restrictionsDesc: '',
+                setupResource: ''
+            };
+        }
+
+        var vapp = new Vue({
+            el: '#app',
+            vuetify: new Vuetify(),
+            data() {
+                return {
+                    isLoading: false,
+                    initData: {
+                        restrictionsDescs: [],
+                        setupResources: []
+                    },
+                    criteriaList: [createCriteriaRow()],
+                    resultList: [],
+
+                    // 明細子視窗狀態
+                    detailDialog: false,
+                    detailLoading: false,
+                    detailSourceTable: '',
+                    detailTarget: { ipn: '', desc: '' },
+                    detailColumns: [],
+                    detailRows: [],
+
+                    statusMsg: 'READY',
+                    statusMsgType: ''
+                };
+            },
+
+            computed: {
+                actionButtons() {
+                    return [
+                        { action: 'query', label: 'Query', icon: 'mdi-magnify', color: 'primary', disabled: this.isLoading },
+                        { action: 'clear', label: 'Clear', icon: 'mdi-eraser' }
+                    ];
+                }
+            },
+
+            mounted() {
+                this.loadInitData();
+            },
+
+            methods: {
+                async loadInitData() {
+                    try {
+                        const response = await mesfetch('/api/CustomerRestrictionsQuery/InitData', {});
+                        if (response.success || response.Success) {
+                            const data = response.data || response.Data || {};
+                            this.initData.restrictionsDescs = (data.restrictionsDescs || data.RestrictionsDescs || []).filter(x => x && x.trim() !== '');
+                            this.initData.setupResources = (data.setupResources || data.SetupResources || []).filter(x => x && x.trim() !== '');
+                        }
+                    } catch (error) {
+                        console.error('InitData Error:', error);
+                        this.setStatus('INIT FAILED', 'error');
+                    }
+                },
+
+                async doQuery() {
+                    const validCriteria = this.criteriaList.filter(r =>
+                        (r.restrictionsDesc || '').trim() !== '' || (r.setupResource || '').trim() !== ''
+                    );
+
+                    if (validCriteria.length === 0) {
+                        VMessageBox.alert('請至少選擇一項「客戶生產限制說明」或「設定來源」!!');
+                        return;
+                    }
+
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('QUERYING...', 'info');
+                    this.resultList = [];
+
+                    try {
+                        const req = {
+                            CriteriaList: validCriteria.map(r => ({
+                                IPN: r.ipn,
+                                RestrictionsDesc: r.restrictionsDesc,
+                                SetupResource: r.setupResource
+                            }))
+                        };
+
+                        const response = await mesfetch('/api/CustomerRestrictionsQuery/Query', req);
+                        if (response.success || response.Success) {
+                            const data = response.data || response.Data || {};
+                            const items = data.items || data.Items || [];
+                            const warnings = data.warnings || data.Warnings || [];
+
+                            this.resultList = items;
+                            if (warnings.length > 0) {
+                                VMessageBox.alert(warnings.join('<br/>'));
+                            } else if (items.length === 0) {
+                                VMessageBox.alert('查無符合條件之資料 !!');
+                            }
+                            this.setStatus(`LOADED ${items.length} ROWS`, 'success');
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '查詢失敗');
+                            this.setStatus('QUERY FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('Query Error:', error);
+                        VMessageBox.alert('查詢發生錯誤', 'Error');
+                        this.setStatus('QUERY ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
+
+                /* ── 點擊「查詢」開啟明細子視窗 ── */
+                async openDetailModal(item) {
+                    this.detailSourceTable = item.ParameterSetupTable;
+                    this.detailTarget = { ipn: item.IPN, desc: item.RestrictionsDesc };
+                    this.detailColumns = [];
+                    this.detailRows = [];
+                    this.detailDialog = true;
+                    this.detailLoading = true;
+
+                    try {
+                        const req = {
+                            IPN: item.IPN,
+                            RestrictionsDesc: item.RestrictionsDesc,
+                            ParameterSetupTable: item.ParameterSetupTable
+                        };
+                        const response = await mesfetch('/api/CustomerRestrictionsQuery/Detail', req);
+                        if (response.success || response.Success) {
+                            const data = response.data || response.Data || {};
+                            this.detailColumns = data.columns || data.Columns || [];
+                            this.detailRows = data.rows || data.Rows || [];
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '查詢明細失敗');
+                        }
+                    } catch (error) {
+                        console.error('Detail Error:', error);
+                        VMessageBox.alert('查詢明細發生錯誤', 'Error');
+                    } finally {
+                        this.detailLoading = false;
+                    }
+                },
+
+                /* ── 點擊「修改」(對應原 VB6 回傳 NodeKey 跳轉至參數維護表) ── */
+                doEditTable(item) {
+                    const tableName = item.ParameterSetupTable;
+                    if (!tableName) return;
+                    // 若貴司 Web 系統有統一的參數表維護頁面路由，可在此直接導向
+                    VMessageBox.alert(`參數維護表格：${tableName}<br/>維護位置：${item.MaintainLocation || ''}`);
+                },
+
+                /* ── 篩選條件列操作 ── */
+                addCriteriaRow() {
+                    this.criteriaList.push(createCriteriaRow());
+                    this.$nextTick(() => this.focusCriteriaRow(this.criteriaList.length - 1));
+                },
+
+                removeCriteriaRow(index) {
+                    if (this.criteriaList.length > 1) {
+                        this.criteriaList.splice(index, 1);
+                    } else {
+                        this.criteriaList.splice(0, 1, createCriteriaRow());
+                    }
+                },
+
+                handleDown(index) {
+                    if (index === this.criteriaList.length - 1) {
+                        this.addCriteriaRow();
+                    } else {
+                        this.focusCriteriaRow(index + 1);
+                    }
+                },
+
+                handleUp(index) {
+                    if (index > 0) this.focusCriteriaRow(index - 1);
+                },
+
+                focusCriteriaRow(index) {
+                    const inputs = this.$refs.ipnInputs;
+                    if (inputs && inputs[index]) inputs[index].focus();
+                },
+
+                doClear() {
+                    this.criteriaList = [createCriteriaRow()];
+                    this.resultList = [];
+                    this.setStatus('CLEARED', '');
+                },
+
+                doClose() {
+                    window.history.back();
+                },
+
+                onAction(action) {
+                    const map = {
+                        query: this.doQuery,
+                        clear: this.doClear,
+                        close: this.doClose
+                    };
+                    if (map[action]) map[action].call(this);
+                },
+
+                setStatus(msg, type) {
+                    this.statusMsg = msg;
+                    this.statusMsgType = type || '';
+                }
+            }
+        });
+    </script>
+</body>
+</html>
