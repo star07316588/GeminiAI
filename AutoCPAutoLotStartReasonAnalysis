@@ -353,3 +353,5 @@ ErrorHandler:
         Debug.Print "[LogTrace Error] Err=" & typErrInfo.lErrNumber & ", Desc=" & typErrInfo.sErrDescription
     End If
 End Sub
+
+完全沒有長度上限防護：sMsgToLog = sTraceMsg 直接送進 LogIt。只要任何一支子函式或錯誤訊息超過數萬字元，就會觸發 LogIt 平方級寫檔膨脹，直接吃滿硬碟並卡死單執行緒。
