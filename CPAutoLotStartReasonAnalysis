@@ -1,0 +1,101 @@
+這次 12/20 12:31 造成程式無回應與寫出超大檔案，是由「`TBL_PGM_LIST` 查詢未限筆數」+「`ErrorDiag` 未截斷錯誤訊息」+「底層 `LogTrace` 斷行 $O(N^2)$ 膨脹 Bug」三層連鎖觸發所致。
+
+---
+
+### 一、完整原因分析
+
+* **源頭：`TBL_PGM_LIST` 查詢沒加 `ROWNUM = 1`，拉回整台機台歷年資料並觸發 `Err=7702`**
+從 12/20 Log 可見，`12:31:28` 進入 `Process_LotStart`（`Eq=TM08`）後卡住 36 秒，在 `12:32:04` 噴出 `Err=7702 (Transaction Failed: ... "pgname" ... "source" ...)`。對照程式碼，這正是 `Process_LotStart` 第 `260` 行的查詢：
+
+
+```sql
+Select a.pgname, a.source from TBL_PGM_LIST a
+where a.current_tester_id = 'TM08'
+order by a.create_time desc
+
+```
+
+
+程式後面**只讀取 `colRS.Item(1)`（最新 1 筆）**，卻把 `TM08` 歷年全部紀錄一次拉回；當資料量過大超過 FactoryWorks Mailbox 單次傳輸/解析上限時，直接拋出 `Err 7702`，並把整包數百 KB 的原始 `ASSOC` 回傳字串全塞進 `Err.Description`。
+
+
+* **直接寫入點：`ExitHandler` 把未截斷的 `typErrInfo.sErrDescription` 送進 Log**
+雖然 `SendToCPMonitor` 已有長度大於 1024 字元改記 `sSQL` 的保護，但 `Process_LotStart` 的 `ExitHandler` 在呼叫 `GetErrInfo` 之後，直接把原始超長的 `typErrInfo.sErrDescription` 傳給 `LogProcOut`、`[Process_LotStart ErrorDiag]`（本次 Log 的爆檔起點）與 `HandleError`。
+
+
+* **爆檔放大器：底層 `LogTrace` 斷行迴圈有 $O(N^2)$ 平方級膨脹 Bug**
+觀察 12/20 Log 可直接證實（連 `12:22:06` 正常訊息的第 3 行都重複印出了第 2 行後半段）：`12:32:04` 的續行長度並非固定 115 字元，而是**每換一行就多印 115 字元（115 → 230 → 345 → 460 字元……）且不斷重複印出相同片段**。
+這是典型的 VB6 `Mid()` 誤用——把遞增的「結束索引」誤傳成 `Mid(sMsg, iStart, Length)` 的第 3 個參數「截取長度」。原本只有 500 KB 的錯誤字串，經過約 4,300 次遞增寫入會膨脹成 **超過 1 GB**，導致單執行緒卡死在磁碟寫入並吃滿硬碟空間。
+
+
+
+---
+
+### 二、改善方式（依優先順序執行）
+
+1. **治本：修正 `Process_LotStart` 第 `260` 行的 SQL，只取最新 1 筆**
+在 Oracle 外層包一層子查詢加上 `where rownum = 1`，欄位名稱維持不變，完全相容後續的 `colRS.Item(1).Item(...)` 讀取：
+
+
+```vb
+260 sTrackStep = "17_QueryPgmList"
+    ' Modified by Samson on 20261221: 只取最新 1 筆，避免 TBL_PGM_LIST 歷史資料過多觸發 Err 7702
+    sSQL = "Select * from (" & _
+           "  Select a." & gsCAT_TPL_PG_NAME & " ,a." & gsCAT_TPL_SOURCE & _
+           "  from " & gsCAT_TBL_PGM_LIST & " a " & _
+           "  where a." & gsCAT_TPL_CURRENT_TESTER_ID & " = '" & sEqID & "' " & _
+           "  order by a." & gsCAT_TPL_CREATE_TIME & " desc " & _
+           ") where rownum = 1"
+    Set colRS = moProRawSql.QueryDatabase(sSQL)
+
+```
+
+
+*驗證方式：* 以 PL/SQL Developer 對 `TM08` 執行新 SQL，確認只回傳 1 筆最新紀錄、欄位名仍為 `PGNAME` 與 `SOURCE`，且執行時間在 1 秒內。
+2. **防禦：在 `Process_LotStart` 與 `Process_LotWafer` 的 `ExitHandler` 第一時間截斷超長錯誤訊息**
+在 `Call GetErrInfo(...)` 之後、`Call LogProcOut(...)` 之前立刻截斷 `typErrInfo.sErrDescription`，即可同時保護 `LogProcOut`、`ErrorDiag`、`SendToCPMonitor`、`HandleError` 與回傳 XML，避免未來任何其他異常再度撐爆 Log：
+
+
+```vb
+ExitHandler:
+    ' 1. 第一時間保留行號與錯誤資訊
+    lErrLine = Erl
+    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, lErrLine)
+
+    ' 2. 解除作用中的錯誤狀態，並立即截斷超長錯誤訊息（避免 LogTrace 膨脹爆檔）
+    On Error GoTo -1
+    On Error Resume Next
+    If Len(typErrInfo.sErrDescription) > 300 Then
+        typErrInfo.sErrDescription = Left$(typErrInfo.sErrDescription, 300) & _
+                                     " ...[Truncated, OrigLen=" & Len(typErrInfo.sErrDescription) & "]"
+    End If
+
+    Call LogProcOut(msMODULE_ID, sProcID, typErrInfo, moAppLog)
+
+```
+
+
+同時把 `ErrorDiag` 裡的 `Left$(sSQL, 500)` 一併縮短為 `Left$(sSQL, 300)`，讓整行診斷 Log 穩定控制在數百字元內（`Process_LotWafer` 的 `ExitHandler` 亦建議套用相同的 300 字元截斷邏輯）。
+*驗證方式：* 在測試環境於 `Process_LotStart` 暫時加入 `Err.Raise 7702, , String$(200000, "A")` 觸發模擬錯誤，確認寫入 Log 的 `[Process_LotStart ErrorDiag]` 只有 3～4 行、帶有 `[Truncated, OrigLen=200000]`，且程式秒速完成自動重啟不卡頓。
+
+
+3. **根治共用元件：修正底層 `LogTrace` 的 `Mid()` 斷行 Bug（若有共用模組權限）**
+若專案可以修改 `modLogCtrl` 或 Log ActiveX 元件原始碼，請搜尋寫檔斷行迴圈（關鍵字 `Mid(` 與 `115` 或類似行寬常數），將第 3 個參數從遞增的結束索引改為固定行寬：
+```vb
+' 原本錯誤寫法（把結束位置當成長度，導致 O(N^2) 膨脹）：
+' sLine = Mid$(sMsg, iStart, iEnd)
+
+' 修正為固定每次取 iLineWidth（例如 115）字元：
+sLine = Mid$(sMsg, iStart, iLineWidth)
+iStart = iStart + iLineWidth
+
+```
+
+
+*驗證方式：* 寫入一筆約 300 字元的 `Send [Idx:1]:` 正常訊息後打開 Log，確認第 2 行與第 3 行不再出現重複截斷字元（例如先前 `12:22:06` 的 `CD><CHANGEPGM>...` 重複行應完全消失）。
+
+
+
+---
+
+只要先上線**步驟 1（`ROWNUM = 1`）與步驟 2（錯誤訊息截斷）**，即使暫時不動共用 Log 元件，也能立刻根除 `TM08` 的 `Err 7702` 並防止任何單筆錯誤撐爆硬碟；若未來有空再一併修掉步驟 3 的 `LogTrace` 斷行 Bug，整體 Log 體積與寫入效能會更乾淨穩定。
