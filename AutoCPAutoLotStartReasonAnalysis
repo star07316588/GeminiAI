@@ -258,3 +258,98 @@ End Sub
 1. **確認 `HandleError` 的參數寫入**：若 `HandleError` 內部直接呼叫 `oLogCtrl.LogIt`（沒走 `LogTrace`），因為 `GetErrInfo` 已截斷 `sErrDescription`，只要確認 `HandleError` 裡沒有將傳入的選用參數 `sSQL` 無上限直接塞給 `LogIt` 即可。
 2. **確認共用模組影響範圍**：`modError.bas` 與 `modLogCtrl.bas` 若為多支程式共用，重新編譯時僅需重編 `AutoCPLotStartServer` 即可生效，且 500／1500 字元上限對其他程式亦相容無副作用。
 3. **驗證測試**：在測試環境先對 `TM08` 執行新 SQL 確認回傳 1 筆且欄位名稱無誤；接著在 `Process_LotStart` 暫時加入 `Err.Raise 7702, , String$(200000, "A")`，確認 Log 僅增加十餘行、帶有 `[Truncated, OrigLen=200000]`，且程式秒速完成自動重啟無卡頓，測完移除測試行後即可正式編譯部署。
+
+
+260 sTrackStep = "17_QueryPgmList"
+    ' Modified by Samson on 20261221: 只取最新 1 筆，避免 TBL_PGM_LIST 資料過多觸發 Err 7702
+    sSQL = "Select * from (" & _
+           "  Select a." & gsCAT_TPL_PG_NAME & " ,a." & gsCAT_TPL_SOURCE & _
+           "  from " & gsCAT_TBL_PGM_LIST & " a " & _
+           "  where a." & gsCAT_TPL_CURRENT_TESTER_ID & " = '" & sEqID & "' " & _
+           "  order by a." & gsCAT_TPL_CREATE_TIME & " desc " & _
+           ") where rownum = 1"
+    Set colRS = moProRawSql.QueryDatabase(sSQL)
+
+Process_LotStart 的 ExitHandler（縮短 LastSQL）：
+If Len(sSQL) > 0 Then
+        sDiag = sDiag & " | LastSQL=" & Left$(sSQL, 300)
+    End If
+
+2. modError.bas（GetErrInfo 源頭截斷）
+Public Sub GetErrInfo(ByRef sModuleID As String, ByRef sProcID As String, ByRef typErrInfo As tErrInfo, Optional lglERRLineNo As Long = 0)
+    Const MAX_ERR_LEN As Long = 500
+    Dim lOrigLen As Long
+
+    With typErrInfo
+        .sErrModuleID = sModuleID
+        .sErrProcID = sProcID
+        .lErrLineNo = lglERRLineNo
+        .lErrNumber = Err.Number
+        ' Modified by Samson on 20261221: 源頭截斷超長錯誤訊息，避免下游寫 Log 觸發底層 LogIt 膨脹
+        lOrigLen = Len(Err.Description)
+        If lOrigLen > MAX_ERR_LEN Then
+            .sErrDescription = Left$(Err.Description, MAX_ERR_LEN) & " ...[Truncated, OrigLen=" & lOrigLen & "]"
+        Else
+            .sErrDescription = Err.Description
+        End If
+        .sErrSource = Err.Source
+    End With
+    Err.Clear
+End Sub
+
+3. modLogCtrl.bas（LogTrace 全域防線與防彈窗）
+Public Sub LogTrace(ByRef sTraceMsg As String, oLogCtrl As Object, Optional enmLogLevel As eLogStyle = LS_LOGLEVEL_1, Optional sModuleID As String, Optional sProcName As String)
+On Error GoTo ExitHandler:
+Const MAX_LOG_LEN As Long = 1500
+Dim sProcID     As String
+Dim typErrInfo  As tErrInfo
+Dim sMsgToLog   As String
+Dim sSource     As String
+Dim lOrigLen    As Long
+
+'----
+' Init
+'----
+    sProcID = "LogTrace"
+
+'----
+' Condition Checking
+'----
+    If oLogCtrl Is Nothing Then
+        Exit Sub
+    End If
+    
+'----
+' Action
+'----
+    ' Modified by Samson on 20261221: 強制限制寫入長度，封鎖底層 LogIt 斷行膨脹風險
+    lOrigLen = Len(sTraceMsg)
+    If lOrigLen > MAX_LOG_LEN Then
+        sMsgToLog = Left$(sTraceMsg, MAX_LOG_LEN) & " ...[Truncated, OrigLen=" & lOrigLen & "]"
+    Else
+        sMsgToLog = sTraceMsg
+    End If
+
+    If Len(sModuleID) > 0 And Len(sProcName) > 0 Then
+        sSource = sModuleID & "." & sProcName
+    ElseIf Len(sModuleID) > 0 Then
+        sSource = sModuleID
+    ElseIf Len(sProcName) > 0 Then
+        sSource = sProcName
+    Else
+        sSource = ""
+    End If
+
+    Call oLogCtrl.LogIt(enmLogLevel, sSource, sMsgToLog)
+    Exit Sub
+
+ExitHandler:
+    Call GetErrInfo(msMODULE_ID, sProcID, typErrInfo, Erl)
+ErrorHandler:
+    If typErrInfo.lErrNumber Then
+        ' 寫 Log 失敗時安全吸收例外，避免在無人值守 Server 上彈窗卡死
+        On Error GoTo -1
+        On Error Resume Next
+        Debug.Print "[LogTrace Error] Err=" & typErrInfo.lErrNumber & ", Desc=" & typErrInfo.sErrDescription
+    End If
+End Sub
