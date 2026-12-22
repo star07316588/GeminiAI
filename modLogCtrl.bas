@@ -28,10 +28,12 @@
 '================================================================================
 Public Sub LogTrace(ByRef sTraceMsg As String, oLogCtrl As Object, Optional enmLogLevel As eLogStyle = LS_LOGLEVEL_1, Optional sModuleID As String, Optional sProcName As String)
 On Error GoTo ExitHandler:
-Dim sProcID As String
-Dim typErrInfo As tErrInfo
-Dim sMsgToLog As String
-
+Const MAX_LOG_LEN As Long = 1500
+Dim sProcID     As String
+Dim typErrInfo  As tErrInfo
+Dim sMsgToLog   As String
+Dim sSource     As String
+Dim lOrigLen    As Long
 '----
 ' Init
 '----
@@ -49,18 +51,26 @@ Dim sMsgToLog As String
 ' Action
 '----
     ' <Put your Action codes here>...
-    sMsgToLog = sTraceMsg
-    
-    If Len(sModuleID) > 0 And Len(sProcName) > 0 Then
-        ' both info are available then
-        Call oLogCtrl.LogIt(enmLogLevel, sModuleID & "." & sProcName, sMsgToLog)
-    ElseIf Len(sModuleID) > 0 And Len(sProcName) = 0 Then
-        Call oLogCtrl.LogIt(enmLogLevel, sModuleID, sMsgToLog)
-    ElseIf Len(sModuleID) = 0 And Len(sProcName) > 0 Then
-        Call oLogCtrl.LogIt(enmLogLevel, sProcName, sMsgToLog)
+    ' Modified by Samson on 20261221: 強制限制寫入長度，封鎖底層 LogIt 斷行膨脹風險
+    lOrigLen = Len(sTraceMsg)
+    If lOrigLen > MAX_LOG_LEN Then
+        sMsgToLog = Left$(sTraceMsg, MAX_LOG_LEN) & " ...[Truncated, OrigLen=" & lOrigLen & "]"
     Else
-        Call oLogCtrl.LogIt(enmLogLevel, "", sMsgToLog)
+        sMsgToLog = sTraceMsg
     End If
+
+    If Len(sModuleID) > 0 And Len(sProcName) > 0 Then
+        sSource = sModuleID & "." & sProcName
+    ElseIf Len(sModuleID) > 0 Then
+        sSource = sModuleID
+    ElseIf Len(sProcName) > 0 Then
+        sSource = sProcName
+    Else
+        sSource = ""
+    End If
+
+    Call oLogCtrl.LogIt(enmLogLevel, sSource, sMsgToLog)
+    Exit Sub
     
 '----
 ' Done
