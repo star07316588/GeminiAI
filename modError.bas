@@ -1,10 +1,19 @@
 Public Sub GetErrInfo(ByRef sModuleID As String, ByRef sProcID As String, ByRef typErrInfo As tErrInfo, Optional lglERRLineNo As Long = 0)
+    Const MAX_ERR_LEN As Long = 500
+    Dim lOrigLen As Long
+
     With typErrInfo
         .sErrModuleID = sModuleID
         .sErrProcID = sProcID
         .lErrLineNo = lglERRLineNo
         .lErrNumber = Err.Number
-        .sErrDescription = Err.Description
+        ' Modified by Samson on 20261221: 源頭截斷超長錯誤訊息，避免下游寫 Log 觸發底層 LogIt 膨脹
+        lOrigLen = Len(Err.Description)
+        If lOrigLen > MAX_ERR_LEN Then
+            .sErrDescription = Left$(Err.Description, MAX_ERR_LEN) & " ...[Truncated, OrigLen=" & lOrigLen & "]"
+        Else
+            .sErrDescription = Err.Description
+        End If
         .sErrSource = Err.Source
     End With
     Err.Clear
