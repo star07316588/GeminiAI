@@ -339,6 +339,8 @@ Dim sMsg As String
 ErrorHandling:
     If Err.Number <> 0 Then
         sMsg = "Error:" & Err.Description
+        On Error GoTo -1
+        On Error Resume Next
         txtComment = sMsg & vbNewLine & txtComment
         Call LogTrace(sMsg, moAppLog)
     End If
@@ -403,6 +405,8 @@ Dim iSockets As Integer
 ErrorHandling:
     If Err.Number <> 0 Then
         sMsg = "Error:" & Err.Description
+        On Error GoTo -1
+        On Error Resume Next
         txtComment = sMsg & vbNewLine & txtComment
         Call LogTrace(sMsg, moAppLog)
     End If
@@ -2729,10 +2733,10 @@ Dim sCat As String
             
             
             
-            sErunTicNO = .lblErunTicNO.Caption
+            sErunTicNO = .lblErunTicNo.Caption
             'Add by Weilun on 20201222 for ReqNo.BE#202000478 <start>
-            If .lblErunTicNO.Caption <> "" Then
-                sErunTicNO = sErunTicNO & "," & GetWebDocumentURL(CStr(.lblErunTicNO.Caption))
+            If .lblErunTicNo.Caption <> "" Then
+                sErunTicNO = sErunTicNO & "," & GetWebDocumentURL(CStr(.lblErunTicNo.Caption))
             End If
             'Add by Weilun on 20201222 for ReqNo.BE#202000478 <end>
     
@@ -3826,9 +3830,12 @@ Dim sDiag      As String 'Add by Samson for fix Error 5 20261216
     End If
                             
 260 sTrackStep = "17_QueryPgmList"
-    sSQL = "Select a." & gsCAT_TPL_PG_NAME & " ,a." & gsCAT_TPL_SOURCE & " from " & gsCAT_TBL_PGM_LIST & " a " & _
-           " where a." & gsCAT_TPL_CURRENT_TESTER_ID & " = '" & sEqID & "' " & _
-           " order by a." & gsCAT_TPL_CREATE_TIME & " desc "
+    sSQL = "Select * from (" & _
+           "  Select a." & gsCAT_TPL_PG_NAME & " ,a." & gsCAT_TPL_SOURCE & _
+           "  from " & gsCAT_TBL_PGM_LIST & " a " & _
+           "  where a." & gsCAT_TPL_CURRENT_TESTER_ID & " = '" & sEqID & "' " & _
+           "  order by a." & gsCAT_TPL_CREATE_TIME & " desc " & _
+           ") where rownum = 1"
     Set colRS = moProRawSql.QueryDatabase(sSQL)
     If colRS.Count > 0 Then
         Call modLogCtrl.LogTrace("New PGM = " & sCheckPGName & ", Old Pgm in TBL_PGM_LIST, PGMName = " & colRS.Item(1).Item(gsCAT_TPL_PG_NAME) & ".", moAppLog) '20170929 log for tracking
@@ -6662,6 +6669,7 @@ End Function
 'Add by Weilun on 20201222 for ReqNo.BE#202000478
 'Modified by Samson on 20261214 for LogTrace
 Private Sub tcpServer_Error(Index As Integer, ByVal Number As Integer, Description As String, ByVal sCode As Long, ByVal Source As String, ByVal HelpFile As String, ByVal HelpContext As Long, CancelDisplay As Boolean)
+If mbRestarting Then Exit Sub
 On Error GoTo ErrorHandling
 Dim sMsg As String
     
@@ -6687,6 +6695,8 @@ Dim sMsg As String
 ErrorHandling:
     If Err.Number <> 0 Then
         sMsg = "[tcpServer_Error Handler] Err=" & Err.Number & ", Desc=" & Err.Description
+        On Error GoTo -1
+        On Error Resume Next
         txtComment = sMsg & vbNewLine & txtComment
         Call LogTrace(sMsg, moAppLog)
     End If
