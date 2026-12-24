@@ -1,0 +1,148 @@
+create or replace function fwadmin.FUN_ISARCHIVED(inLotId           in varchar2,
+                                          inArchiveDeadLine in varchar2)
+    return varchar2 is
+
+    -- 2015/04/09 by Robin, MES Lot Archive and Restore 作業強化專案
+
+    vPackageCode TBL_IPN_MASTER.PACKAGECODE%type;
+    vAppId       FWLOT.APPID%type;
+    v1           varchar2(1);
+    sResult      varchar2(1); -- add by Ernest on 2021/03/05 for BE MES Phase 55 - CP Merge Test專案 
+    v2           varchar2(1); -- add by Ernest on 2021/03/05 for BE MES Phase 55 - CP Merge Test專案 
+    vParentLot   tbl_inkless_merge_list.parentlotid%type;  --Add by Sam on 20250624 for #210817
+    PRAGMA AUTONOMOUS_TRANSACTION;
+
+    -- 取得 LotId 之 PackageCode, 若 IPN 不存在則回傳 'X'
+    cursor c1 is
+        SELECT NVL(B.PACKAGECODE, 'X') PACKAGECODE
+          FROM TBL_LOT_ATTRIBUTE A, TBL_IPN_MASTER B
+         WHERE A.LOTID = inLotId
+           AND A.IPN = B.IPN(+);
+
+    -- 判斷 CP Lot 是否符合 archive 條件 (Original Rule before 20170510
+    -- 1. 取得所有前八碼相同的 CP Lot (包含 inLotId 自已)
+    -- 2. 判斷是否未到 archive 日期, 或相同前八碼的Lot存在於 SAP FG 中
+    --    - 若有此種 Lot, 回傳最大的 LotId (最小也可以),
+    --    - 若無即回傳 null, 表示所有 lot 都已達 archive 日期, 並且沒有在 SAP FG 中
+    /*cursor c2 is
+        SELECT MAX(A.APPID) APPID
+          FROM TBL_LOT_ATTRIBUTE D, TBL_IPN_MASTER E, FWLOT A
+         WHERE A.APPID = D.LOTID
+           AND D.IPN = E.IPN
+           AND E.PACKAGECODE = 'W'
+           AND substr(A.APPID, 1, 8) = substr(inLotId, 1, 8)
+           AND ((A.LASTTRANSACTIONTIME > inArchiveDeadLine AND D.LOTSTATUS1 IN ('TERM','SHIP')) OR
+                (D.LOTSTATUS1 NOT IN ('TERM','SHIP')) OR
+               (EXISTS (SELECT 1
+                           FROM TBL_SAP_FG_LOT F
+                          WHERE substr(A.APPID, 1, 8) = substr(F.LOTID,1,8))));*/
+
+    -- 判斷 CP Lot 是否符合 archive 條件 (Original Rule after 20170510
+    -- 1. 若無 probing count 資料, 可以被 archive, 否則要再做以下判斷
+    -- 2. 比對有相同前八碼的  Lot (包含 inLotId 自已)，判斷是否符合以下三種狀況之一，
+    --    若有此種 Lot, 回傳最大的 LotId (最小也可以),
+    --    若無即回傳 null, 表示可被 archive
+    --    2.1 已被 TERM 或 SHIP，但尚未到 archive 日期
+    --    2.2 尚未被 TERM 或 SHIP，且站點於 '50000' 站之前
+    --    2.3 Lot存在於 SAP FG 中
+    cursor c2 is
+        SELECT  /*+ index(a APPID_3633) */ --add by Sophia 20210512
+               MAX(A.APPID) APPID
+          FROM TBL_LOT_ATTRIBUTE D, FWLOT A
+         WHERE A.APPID = D.LOTID
+           AND substr(A.APPID, 1, 8) = substr(inLotId, 1, 8)
+           --AND (A.LASTTRANSACTIONTIME > inArchiveDeadLine OR
+           AND ((A.LASTTRANSACTIONTIME > inArchiveDeadLine AND D.LOTSTATUS1 IN ('TERM','SHIP')) OR
+                (D.LOTSTATUS1 NOT IN ('TERM','SHIP') AND D.STEPID < '50000') OR
+               (EXISTS (SELECT 1
+                           FROM TBL_SAP_FG_LOT F
+                          WHERE substr(A.APPID, 1, 8) = substr(F.LOTID,1,8))));
+    cursor c3 is
+    SELECT 1
+      FROM TBL_SAP_FG_LOT F
+     WHERE substr(inLotId, 1, 8) = substr(F.LOTID, 1, 8);
+    
+    -- add by Ernest on 2021/03/05 for BE MES Phase 55 - CP Merge Test專案 
+    cursor c4 is
+    SELECT 1
+      FROM tbl_inkless_merge_list G
+     WHERE g.parentlotid = inLotId;
+	--marked by Jack on 2025/11/18 for #229672  (還原 #210817)
+	/*
+    --Add by Sam on 20250624 for #210817
+    cursor cParentLot is 
+    select a.parentlotid
+           from tbl_inkless_merge_list a, tbl_lot_attribute tla
+           where a.parentlotid = tla.lotid
+           and a.parentlotid in
+               (select i.parentlotid
+                       from tbl_inkless_merge_list i
+                       where i.childlotid = inLotId);
+    */     
+begin
+/*    open c1;
+    fetch c1
+        into vPackageCode;
+    close c1;
+
+    IF vPackageCode != 'W' THEN
+        Return 'Y';
+    END IF;
+
+*/
+    sResult :='N';-- add by Ernest on 2021/03/05 for BE MES Phase 55 - CP Merge Test專案 
+    open c3;
+    fetch c3
+        into v1;
+    close c3;
+    
+    If Fun_WithProbingData(inLotId) = 'N' then -- No Probing Count -> can be archived
+       if v1 is null then
+          --Return 'Y';
+          sResult :='Y';
+       end if ;
+    end if;
+
+    open c2;
+    fetch c2
+        into vAppId;
+    close c2;
+
+    IF vAppId is null THEN       
+        --Return 'Y';
+        sResult :='Y';
+    END IF;
+	--marked by Jack on 2025/11/18 for #229672  (還原 #210817)
+	/*
+    --Add by Sam Start on 20250624 for #210817        
+    if sResult = 'Y' then 
+      vParentLot := null;
+      open cParentLot;
+      fetch cParentLot into vParentLot;
+      close cParentLot;
+      if vParentLot is not null then 
+         sResult := 'N';
+      end if;        
+    end if;
+    --Add by Sam End on 20250624 for #210817
+    */
+    if sResult='Y' then
+      open c4;
+      fetch c4
+          into v2;
+      close c4;
+      if v2 is not null then
+         insert into tbl_inkless_merge_list_his select * from tbl_inkless_merge_list WHERE parentlotid =  inLotId;
+         commit;
+         delete from tbl_inkless_merge_list WHERE parentlotid =  inLotId;
+         commit;
+      end if;
+      --add by Ernest for  BE MES Phase 68 加入TBL_LOT_STEPIN_REC移除機制
+      delete from TBL_LOT_STEPIN_REC where lotid = inLotId;
+      commit;
+      
+    end if;
+
+    Return sResult;
+
+end FUN_ISARCHIVED;
