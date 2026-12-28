@@ -3,3 +3,5 @@
   <setParameter name="IIS Web Application Name" value="Default Web Site/CAT.Net_deploy" />
   <setParameter name="MESDB-Web.config Connection String" value="Data Source = (DESCRIPTION = (ADDRESS_LIST = (ADDRESS = (PROTOCOL = TCP)(HOST = 192.168.211.61)(PORT = 1521)))(CONNECT_DATA = (SERVER = DEDICATED)(SERVICE_NAME = mesprod.mxic.com.tw)));User Id = fwadmin; Password = mesowner;" />
 </parameters>
+
+/p:DeployIisAppPath="Default Web Site/CAT"
