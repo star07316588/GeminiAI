@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Assign Fvi Configuration Value</title>
+
+    <link href="../css/mdi/materialdesignicons.min.css" rel="stylesheet">
+    <link href="../css/vuetify/vuetify.min.css" rel="stylesheet">
+    <link href="../css/site.css" rel="stylesheet">
+
+    <style>
+        .form-panel {
+            background: #fff;
+            border: 1px solid #d0d7de;
+            border-radius: 4px;
+            padding: 10px;
+            margin-bottom: 10px;
+        }
+
+        .form-title {
+            font-size: 14px;
+            font-weight: bold;
+            color: #1565C0;
+            margin-bottom: 8px;
+            padding-bottom: 4px;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .criteria-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 16px;
+            margin-bottom: 10px;
+        }
+
+        .criteria-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+            .criteria-item label {
+                font-weight: 600;
+                font-size: 13px;
+                margin: 0;
+                white-space: nowrap;
+            }
+
+            .criteria-item select {
+                border: 1px solid #ccc;
+                border-radius: 3px;
+                padding: 4px 10px;
+                font-size: 13px;
+                min-width: 150px;
+                background-color: #fff;
+            }
+
+        .grid-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 13px;
+        }
+
+            .grid-table th,
+            .grid-table td {
+                border: 1px solid #ccc;
+                padding: 4px 6px;
+                text-align: center;
+                vertical-align: middle;
+            }
+
+            .grid-table thead th {
+                background-color: #f0f3f7;
+                position: sticky;
+                top: 0;
+                z-index: 1;
+                font-weight: 600;
+                white-space: nowrap;
+            }
+
+            .grid-table input[type="text"] {
+                width: 100%;
+                box-sizing: border-box;
+                border: 1px solid #ccc;
+                border-radius: 2px;
+                padding: 3px 6px;
+                font-size: 13px;
+                background-color: #fff;
+            }
+
+                .grid-table input[type="text"]:focus {
+                    outline: none;
+                    border-color: #1976d2;
+                    background-color: #f5faff;
+                }
+
+                .grid-table input[type="text"][readonly] {
+                    background-color: #e9ecef;
+                    color: #333;
+                    border-color: #d6d8db;
+                    cursor: default;
+                }
+
+        .dirty-input {
+            border-color: #ef6c00 !important;
+            background-color: #fff8e1 !important;
+        }
+    </style>
+</head>
+<body>
+    <div id="app" data-app>
+        <div class="page-layout">
+            <mes-toolbar title="Assign Fvi Configuration Value (FviCfgValue)"></mes-toolbar>
+
+            <div class="page-body">
+                <div class="form-panel">
+                    <!-- 三層連動條件區：Stage -> EqType2 -> Eq Id -->
+                    <div class="criteria-bar">
+                        <div class="criteria-item">
+                            <label for="cboStage">Stage:</label>
+                            <select id="cboStage" v-model="selectedStage" @change="onStageChange">
+                                <option value=""></option>
+                                <option value="WS">WS</option>
+                                <option value="FT">FT</option>
+                            </select>
+                        </div>
+
+                        <div class="criteria-item">
+                            <label for="cboEqType2">EqType2:</label>
+                            <select id="cboEqType2" v-model="selectedEqType2" @change="onEqType2Change" :disabled="!selectedStage">
+                                <option value=""></option>
+                                <option v-for="item in eqType2List" :key="item" :value="item">{{ item }}</option>
+                            </select>
+                        </div>
+
+                        <div class="criteria-item">
+                            <label for="cboEqId">Eq Id:</label>
+                            <select id="cboEqId" v-model="selectedEqId" @change="loadCfgValues" :disabled="!selectedEqType2">
+                                <option value=""></option>
+                                <option v-for="item in eqIdList" :key="item" :value="item">{{ item }}</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="form-title">
+                        <i class="mdi mdi-table"></i> Configuration Value List
+                        <span style="float: right; font-weight: normal; font-size: 12px; color: #555;">
+                            總筆數: {{ cfgList.length }} | 已修改: {{ dirtyCount }}
+                        </span>
+                    </div>
+
+                    <div style="overflow-x: auto; max-height: calc(100vh - 280px); overflow-y: auto;">
+                        <table class="grid-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 45px;">No.</th>
+                                    <th style="width: 240px;">ConfiName</th>
+                                    <th>ConfiValue</th>
+                                    <th style="width: 130px;">ModifyUser</th>
+                                    <th style="width: 180px;">ModifyTime</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr v-if="cfgList.length === 0">
+                                    <td colspan="5" style="padding: 20px; color: #888;">請依序選擇 Stage、EqType2 與 Eq Id</td>
+                                </tr>
+                                <tr v-for="(row, index) in cfgList" :key="row.confiName">
+                                    <td>{{ index + 1 }}</td>
+                                    <td><input type="text" v-model="row.confiName" readonly></td>
+                                    <td>
+                                        <input type="text"
+                                               v-model="row.confiValue"
+                                               :class="{ 'dirty-input': row.confiValue !== row.originalValue }"
+                                               @input="onConfiValueInput(row)">
+                                    </td>
+                                    <td><input type="text" v-model="row.updateUser" readonly></td>
+                                    <td><input type="text" v-model="row.updateTime" readonly></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 底部操作按鈕列 -->
+                <mes-action-bar :buttons="actionButtons"
+                                :auto-add-close="true"
+                                @action="onAction"></mes-action-bar>
+            </div>
+
+            <mes-statusbar :msg="statusMsg" :msg-type="statusMsgType"></mes-statusbar>
+        </div>
+    </div>
+
+    <script src="../../Scripts/vue.min.js"></script>
+    <script src="../../Scripts/vuetify.min.js"></script>
+    <script src="../../Scripts/mes-util.js?v=260522"></script>
+    <script src="../../Scripts/mes-action-bar.js"></script>
+
+    <script>
+        Vue.use(VMessageBox);
+
+        function getCurrentUser() {
+            return sessionStorage.getItem('mes_loginId') || localStorage.getItem('userId') || '';
+        }
+
+        var vapp = new Vue({
+            el: '#app',
+            data() {
+                return {
+                    isLoading: false,
+                    selectedStage: '',
+                    selectedEqType2: '',
+                    selectedEqId: '',
+                    eqType2List: [],
+                    eqIdList: [],
+                    cfgList: [],
+                    statusMsg: 'READY',
+                    statusMsgType: ''
+                };
+            },
+
+            computed: {
+                dirtyCount() {
+                    return this.cfgList.filter(r => (r.confiValue || '') !== (r.originalValue || '')).length;
+                },
+                actionButtons() {
+                    return [
+                        {
+                            action: 'save',
+                            label: '儲存',
+                            icon: 'mdi-content-save',
+                            color: 'primary',
+                            disabled: this.isLoading || this.cfgList.length === 0
+                        }
+                    ];
+                }
+            },
+
+            methods: {
+                /* ── 切換 Stage -> 查詢 EqType2 ── */
+                async onStageChange() {
+                    this.selectedEqType2 = '';
+                    this.selectedEqId = '';
+                    this.eqType2List = [];
+                    this.eqIdList = [];
+                    this.cfgList = [];
+
+                    if (!this.selectedStage) {
+                        this.setStatus('READY', '');
+                        return;
+                    }
+
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('LOADING EQTYPE2...', 'info');
+
+                    try {
+                        const response = await mesfetch('/api/FviCfgValue/EqType2', { Stage: this.selectedStage });
+                        if (response.success || response.Success) {
+                            this.eqType2List = (response.data || response.Data || []).filter(x => x && x.trim() !== '');
+                            this.setStatus('READY', '');
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '取得 EqType2 失敗');
+                            this.setStatus('LOAD FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('GetEqType2 Error:', error);
+                        VMessageBox.alert('取得 EqType2 發生錯誤', 'Error');
+                        this.setStatus('ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
+
+                /* ── 切換 EqType2 -> 查詢 EqId ── */
+                async onEqType2Change() {
+                    this.selectedEqId = '';
+                    this.eqIdList = [];
+                    this.cfgList = [];
+
+                    if (!this.selectedEqType2) {
+                        this.setStatus('READY', '');
+                        return;
+                    }
+
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('LOADING EQID...', 'info');
+
+                    try {
+                        const response = await mesfetch('/api/FviCfgValue/EqIds', { EqType2: this.selectedEqType2 });
+                        if (response.success || response.Success) {
+                            this.eqIdList = (response.data || response.Data || []).filter(x => x && x.trim() !== '');
+                            this.setStatus('READY', '');
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '取得 Eq Id 失敗');
+                            this.setStatus('LOAD FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('GetEqIds Error:', error);
+                        VMessageBox.alert('取得 Eq Id 發生錯誤', 'Error');
+                        this.setStatus('ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
+
+                /* ── 切換 EqId -> 補齊並查詢設定值清單 ── */
+                async loadCfgValues() {
+                    this.cfgList = [];
+                    if (!this.selectedStage || !this.selectedEqType2 || !this.selectedEqId) {
+                        this.setStatus('READY', '');
+                        return;
+                    }
+
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('QUERYING...', 'info');
+
+                    try {
+                        const req = {
+                            Stage: this.selectedStage,
+                            EqType2: this.selectedEqType2,
+                            EqId: this.selectedEqId,
+                            UserId: getCurrentUser()
+                        };
+
+                        const response = await mesfetch('/api/FviCfgValue/List', req);
+                        if (response.success || response.Success) {
+                            const data = response.data || response.Data || [];
+                            this.cfgList = data.map(item => ({
+                                confiName: item.ConfiName || item.confiName || '',
+                                confiValue: item.ConfiValue || item.confiValue || '',
+                                originalValue: item.OriginalValue || item.originalValue || '',
+                                updateUser: item.UpdateUser || item.updateUser || '',
+                                updateTime: item.UpdateTime || item.updateTime || ''
+                            }));
+                            this.setStatus(`LOADED ${this.cfgList.length} ROWS`, 'success');
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '查詢失敗');
+                            this.setStatus('QUERY FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('LoadCfgValues Error:', error);
+                        VMessageBox.alert('查詢發生錯誤', 'Error');
+                        this.setStatus('QUERY ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
+
+                /* ── 儲存異動的設定值 ── */
+                async doSave() {
+                    if (this.cfgList.length === 0) return;
+
+                    this.isLoading = true;
+                    document.body.style.cursor = 'wait';
+                    this.setStatus('SAVING...', 'info');
+
+                    try {
+                        const req = {
+                            Stage: this.selectedStage,
+                            EqType2: this.selectedEqType2,
+                            EqId: this.selectedEqId,
+                            UserId: getCurrentUser(),
+                            Items: this.cfgList.map(r => ({
+                                ConfiName: r.confiName,
+                                ConfiValue: (r.confiValue || '').toUpperCase(),
+                                OriginalValue: r.originalValue || ''
+                            }))
+                        };
+
+                        const response = await mesfetch('/api/FviCfgValue/Save', req);
+                        if (response.success || response.Success) {
+                            VMessageBox.alert(response.message || response.Message || '儲存成功');
+                            await this.loadCfgValues();
+                        } else {
+                            VMessageBox.alert(response.message || response.Message || '儲存失敗');
+                            this.setStatus('SAVE FAILED', 'error');
+                        }
+                    } catch (error) {
+                        console.error('Save Error:', error);
+                        VMessageBox.alert('儲存發生錯誤', 'Error');
+                        this.setStatus('SAVE ERROR', 'error');
+                    } finally {
+                        this.isLoading = false;
+                        document.body.style.cursor = 'default';
+                    }
+                },
+
+                onConfiValueInput(row) {
+                    if (row.confiValue) {
+                        row.confiValue = row.confiValue.toUpperCase();
+                    }
+                },
+
+                doClose() {
+                    window.history.back();
+                },
+
+                onAction(action) {
+                    const map = {
+                        save: this.doSave,
+                        close: this.doClose
+                    };
+                    if (map[action]) map[action].call(this);
+                },
+
+                setStatus(msg, type) {
+                    this.statusMsg = msg;
+                    this.statusMsgType = type || '';
+                }
+            }
+        });
+    </script>
+</body>
+</html>
